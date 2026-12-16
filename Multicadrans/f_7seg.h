@@ -77,9 +77,26 @@ class Face : public Watchy {
   }
 
   void drawWeather() {
-    weatherData currentWeather = getWeatherData();
-    int8_t temperature = currentWeather.temperature;
-    int16_t code = currentWeather.weatherConditionCode;
+    // Même relevé que le menu Météo (première ville), rafraîchi au plus une fois par heure
+    int64_t s = makeTime(currentTime);
+    const Releve &r = releves[0];
+    bool vieux = !r.quand || s < r.quand || s - r.quand >= 3600;
+    if (villes[0].nom[0] && vieux && (!cadranEssai || s - cadranEssai >= 3600 || s < cadranEssai)) {
+      cadranEssai = s;
+      Mode m(M_WIFI);
+      if (connecter(12000)) {
+        if (relever(0, s)) sauverReleves();
+        syncNTP(ecartUTC(currentTime));
+      }
+      WiFi.mode(WIFI_OFF);
+    }
+    int temperature;
+    uint8_t temps;
+    if (tempsActuel(r, s, temperature, temps) < 0) {
+      display.drawBitmap(145, 158, chip, WEATHER_ICON_WIDTH, WEATHER_ICON_HEIGHT, NOIR);
+      return;
+    }
+    int16_t code = codeOWM(temps);
     display.setFont(&DSEG7_Classic_Regular_39);
     int16_t x1, y1;
     uint16_t w, h;
@@ -92,9 +109,9 @@ class Face : public Watchy {
       display.setCursor(159 - w - x1, 136);
     }
     display.println(temperature);
-    display.drawBitmap(165, 110, currentWeather.isMetric ? celsius : fahrenheit, 26, 20, NOIR);
+    display.drawBitmap(165, 110, celsius, 26, 20, NOIR);
     const unsigned char *icon;
-    if (WIFI_CONFIGURED) {
+    {
       if (code > 801) icon = cloudy;
       else if (code == 801) icon = cloudsun;
       else if (code == 800) icon = sunny;
@@ -104,8 +121,6 @@ class Face : public Watchy {
       else if (code >= 300) icon = drizzle;
       else if (code >= 200) icon = thunderstorm;
       else return;
-    } else {
-      icon = chip;
     }
     display.drawBitmap(145, 158, icon, WEATHER_ICON_WIDTH, WEATHER_ICON_HEIGHT, NOIR);
   }

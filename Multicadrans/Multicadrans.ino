@@ -11,11 +11,14 @@
 
 #include <Watchy.h>
 #include <sunset.h>
+#include <esp_wifi.h>
 #include <Fonts/FreeSansBold9pt7b.h>
 #include <Fonts/FreeMonoBold12pt7b.h>
 #include "settings.h"
 #include "couleurs.h"
 #include "temps.h"
+#include "journal.h"
+#include "meteo.h"
 #include "font_sevenseg10.h"
 #include "font_dseg7_bold25.h"
 #include "font_dseg7_reg39.h"

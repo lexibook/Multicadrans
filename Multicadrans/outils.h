@@ -5,11 +5,7 @@
 #include "temps.h"
 
 // ------------------------------------------------------------ Langue
-#ifdef MENUS_EN_ANGLAIS
-#define T(fr, en) en
-#else
-#define T(fr, en) fr
-#endif
+// T(français, anglais) : voir temps.h
 
 // ------------------------------------------------------------ Boutons
 enum { RIEN = 0, MENU, RETOUR, HAUT, BAS, SORTIE };
@@ -44,6 +40,8 @@ void ARDUINO_ISR_ATTR surBouton(void *arg) {
   fEcr = s;
 }
 
+#include "sante.h"
+
 // ------------------------------------------------------------ Mémoire
 // Conservé pendant le sommeil
 RTC_DATA_ATTR int cadran = 0;
@@ -55,12 +53,27 @@ RTC_DATA_ATTR uint8_t revNb = 0;
 RTC_DATA_ATTR int64_t derniereVerif = 0;  // s
 RTC_DATA_ATTR int64_t minFin = 0;         // ms, 0 = pas en marche
 RTC_DATA_ATTR int64_t minReste = 0;       // ms, en pause
-RTC_DATA_ATTR int minDuree = 5;           // minutes
+RTC_DATA_ATTR int minDuree = 300;         // secondes
+RTC_DATA_ATTR uint8_t minPas = 30;        // réglage du minuteur : 30 ou 10 secondes
+RTC_DATA_ATTR bool menuClair = false;     // menus et outils ; chaque cadran garde son propre réglage
 RTC_DATA_ATTR int64_t chrDebut = 0;       // ms, 0 = arrêté
 RTC_DATA_ATTR int64_t chrCumul = 0;
 RTC_DATA_ATTR int64_t chrTours[4];
 RTC_DATA_ATTR int chrNbTours = 0;
 RTC_DATA_ATTR int tachDist = 2;
+// Le menu. Les outils (1 à 7) peuvent être masqués depuis la page « Setup » ;
+// Cadrans et Réglages restent toujours là.
+const int NB_MENU = 9;
+const char *const NOM_MENU[NB_MENU] = {T("Cadrans", "Faces"), T("Chronomètre", "Stopwatch"), T("Minuteur", "Timer"),
+                                       T("Réveil", "Alarm"), T("Sommeil", "Sleep"), T("Météo", "Weather"),
+                                       T("Heures monde", "World time"), T("Tachymètre", "Tachymeter"), T("Réglages", "Settings")};
+RTC_DATA_ATTR uint16_t menuCaches = 0;  // un bit par ligne masquée
+// Un outil en marche reste visible, pour pouvoir toujours l'arrêter
+bool auMenu(int i) {
+  if (!((menuCaches >> i) & 1)) return true;
+  return (i == 1 && chrDebut) || (i == 2 && (minFin || minReste)) || (i == 3 && (revMode || revRepet)) || (i == 4 && nuitActive) ||
+         (i == 6 && voyage);
+}
 
 const char *const NOM_MODE[] = {T("Coupé", "Off"), T("Une fois", "Once"), T("Tous les jours", "Every day"),
                                 T("Lundi-vendredi", "Monday-Friday")};
@@ -75,7 +88,17 @@ void sauver() {
   p.putUChar("revMode", revMode);
   p.putUChar("revH", revH);
   p.putUChar("revM", revM);
-  p.putInt("minDuree", minDuree);
+  p.putInt("minSec", minDuree);
+  p.putUChar("minPas", minPas);
+  p.putBool("menuClair", menuClair);
+  p.putBool("voyage", voyage);
+  p.putInt("voyEcart", voyageEcart);
+  p.putString("voyNom", voyageNom);
+  p.putInt("objectif", objectif);
+  p.putBool("rappel", rappelBouger);
+  p.putBool("metAuto", meteoAuto);
+  p.putUShort("caches", menuCaches);
+  p.putShort("metHeure", meteoHeure);
   p.end();
 }
 void charger(uint32_t sombresDefaut) {
@@ -86,9 +109,25 @@ void charger(uint32_t sombresDefaut) {
   revMode = p.getUChar("revMode", 0);
   revH = p.getUChar("revH", 7);
   revM = p.getUChar("revM", 0);
-  minDuree = p.getInt("minDuree", 5);
+  minDuree = p.getInt("minSec", p.getInt("minDuree", 5) * 60);  // la version 2.0 comptait en minutes
+  minPas = p.getUChar("minPas", 30) == 10 ? 10 : 30;
+  menuClair = p.getBool("menuClair", false);
+  voyage = p.getBool("voyage", false);
+  voyageEcart = p.getInt("voyEcart", 0);
+  strlcpy(voyageNom, p.getString("voyNom", "").c_str(), sizeof voyageNom);
+  objectif = p.getInt("objectif", 8000);
+  rappelBouger = p.getBool("rappel", true);
+  meteoAuto = p.getBool("metAuto", true);
+  menuCaches = p.getUShort("caches", 0) & 0xFE;  // jamais Cadrans ni Réglages
+  meteoHeure = constrain(p.getShort("metHeure", 7 * 60), 0, 1439);
   p.end();
+  chargerVilles();
+  chargerJournal();
 }
+
+// Couleurs des menus et des outils
+#define FOND  (menuClair ? GxEPD_WHITE : GxEPD_BLACK)
+#define ENCRE (menuClair ? GxEPD_BLACK : GxEPD_WHITE)
 
 // ------------------------------------------------------------ Temps
 bool synchro = false;
@@ -116,6 +155,12 @@ void decalerTout(int64_t ds) {
   if (minFin) minFin += ds * 1000;
   if (chrDebut) chrDebut += ds * 1000;
   if (revRepet) revRepet += ds;
+  if (nuitDebut) nuitDebut += ds;
+  bougeDepuis = 0;
+  for (Releve &r : releves) if (r.quand) r.quand += ds;
+  if (ds > 600 || ds < -600) sauverReleves();
+  if (meteoEssai) meteoEssai += ds;
+  if (cadranEssai) cadranEssai += ds;
   derniereVerif = 0;
   synchro = false;
 }

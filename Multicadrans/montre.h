@@ -1,6 +1,7 @@
 // La montre : cadrans, menu et outils.
 #pragma once
 #include "outils.h"
+#include "page.h"
 
 class Montre : public Watchy {
   using Watchy::Watchy;
@@ -8,7 +9,7 @@ class Montre : public Watchy {
  public:
   // ---------------------------------------------------------- Cadrans
   void drawWatchFace() override {
-    if (currentTime.Hour == 0 && currentTime.Minute == 0) sensor.resetStepCounter();
+    compter(N_ECRANS);
     if (cadran < 0 || cadran >= NB) cadran = 0;
     const FicheCadran &f = CADRANS[cadran];
     inverse = (sombres >> cadran) & 1;
@@ -53,6 +54,7 @@ class Montre : public Watchy {
     Wire.begin(SDA, SCL);
 #endif
     RTC.init();
+    compter(N_REVEILS);
     display.epd2.initWatchy();
     display.epd2.setBusyCallback(0);  // pas de mini-sommeil : il ferait rater des appuis
     for (uint32_t b = MENU; b <= BAS; b++) {
@@ -85,9 +87,219 @@ class Montre : public Watchy {
   }
 
   void tic() {
+    Mode m(nuitActive ? M_NUIT : M_CADRAN);
+    RTC.read(currentTime);
+    chaqueMinute();
     if (echeances()) return;
     afficherCadran(true);
-    if (settings.vibrateOClock && currentTime.Minute == 0) vibMotor(75, 4);
+    if (settings.vibrateOClock && !nuitActive && currentTime.Minute == 0) vibMotor(75, 4);
+    meteoDuMatin();
+  }
+
+  // La météo doit être prête à l'heure choisie : premier essai 30 minutes
+  // avant, puis toutes les 8 minutes tant que toutes les villes n'ont pas répondu.
+  void meteoDuMatin() {
+    if (!meteoAuto || (!auMenu(5) && CADRANS[cadran].c != &c7seg)) return;  // météo affichée nulle part
+    int reste = (meteoHeure - currentTime.Hour * 60 - currentTime.Minute + 1440) % 1440;
+    if (reste > 30 || (minFin && minFin - maintenant() < 120000)) return;
+    int64_t s = secondes();
+    if (meteoFraiche(s, (31 - reste) * 60)) return;
+    if (meteoEssai && s >= meteoEssai && s - meteoEssai < 470) return;
+    meteoEssai = s;
+    vider();
+    int avantWifi = basculer(M_WIFI);
+    if (connecter(20000)) {
+      for (int i = 0; i < NB_VILLES; i++) relever(i, secondes());
+      sauverReleves();
+      echeances();  // un réveil tombé pendant la connexion
+      RTC.read(currentTime);
+      int64_t avant = secondes();
+      uint32_t t0 = millis();
+      if (syncNTP(ecartUTC(currentTime))) {
+        int64_t saut = secondes() - avant - (millis() - t0) / 1000;
+        if (saut > 2 || saut < -2) decalerTout(saut);
+      }
+    }
+    WiFi.mode(WIFI_OFF);
+    basculer(avantWifi);
+    if (prendre().b == MENU) { menu(); vider(); }
+    else afficherCadran(true);
+  }
+
+  // ---------------------------------------------------------- Santé
+  void chaqueMinute() {
+    int64_t s = secondes();
+    uint32_t pas = sensor.getCounter();
+    if (suivreJour(s, pas)) {  // nouveau jour
+      sensor.resetStepCounter();
+      pas = 0;
+    }
+    if (journalActif && (currentTime.Minute == 0 || !jour.mv[currentTime.Hour])) {
+      jour.suivi = true;
+      jour.mv[currentTime.Hour] = getBatteryVoltage() * 1000;
+    }
+    if (currentTime.Minute == 0) sauverJour();
+    if (nuitActive) {
+      bool m = aBouge();
+      int i = (s - nuitDebut) / 60 - 1;
+      if (i >= 0 && i < NUIT_MAX) {
+        if (m) nuitBits[i / 8] |= 1 << (i % 8);
+        nuitNb = i + 1;
+      }
+      // arrêt oublié : 250 pas en 10 minutes, ou 14 h
+      if (i % 10 == 0) {
+        if (i >= NUIT_MAX || (i > 180 && pas > nuitPas && pas - nuitPas >= 250)) finirNuit();
+        nuitPas = pas;
+      }
+      bougeDepuis = 0;
+      return;
+    }
+    int32_t jour = s / 86400;
+    if (objectif && objectifJour != jour && pas >= (uint32_t)objectif) {
+      objectifJour = jour;
+      char t[20];
+      snprintf(t, sizeof t, T("%d pas", "%d steps"), objectif);
+      annoncer(T("Objectif atteint", "Goal reached"), t);
+    }
+    if (journalPlein && currentTime.Hour == 10 && currentTime.Minute == 0)
+      annoncer(T("Synchroniser", "Please sync"), T("journal plein", "log is full"));
+    if (!rappelBouger || currentTime.Hour < 9 || currentTime.Hour >= 21) { bougeDepuis = 0; return; }
+    Accel a;
+    if (sensor.getAccel(a)) {
+      if (abs(a.x - posture[0]) + abs(a.y - posture[1]) + abs(a.z - posture[2]) > 150 && bougeGestes < 250) bougeGestes++;
+      posture[0] = a.x; posture[1] = a.y; posture[2] = a.z;
+    }
+    if (!bougeDepuis || s < bougeDepuis || pas < bougePas || pas - bougePas >= 50) {
+      bougeDepuis = s; bougePas = pas; bougeGestes = 0;
+    } else if (s - bougeDepuis >= 3600) {
+      bool portee = bougeGestes >= 4;  // posée sur une table, elle ne dit rien
+      bougeDepuis = s; bougePas = pas; bougeGestes = 0;
+      if (portee) annoncer(T("Bouger un peu !", "Time to move!"), T("1 h sans marcher", "1 h sitting"));
+    }
+  }
+  void annoncer(const char *a, const char *b) {
+    ecran(nullptr);
+    centre(a, 90);
+    centre(b, 120);
+    display.display(true);
+    vibMotor(150, 4);
+    attendreAppui(8000);
+    afficherCadran(false);
+  }
+  void attendreAppui(uint32_t ms) {
+    vider();
+    uint32_t t0 = millis();
+    while (millis() - t0 < ms && prendre().b == RIEN) delay(10);
+    vider();
+  }
+
+  void commencerNuit() {
+    memset(nuitBits, 0, sizeof nuitBits);
+    nuitNb = 0;
+    nuitDebut = secondes();
+    nuitPas = sensor.getCounter();
+    nuitActive = true;
+    surveillerMouvements(true);
+  }
+  void finirNuit() {
+    nuitActive = false;
+    surveillerMouvements(false);
+    Bilan b = calculerBilan();
+    if (b.portee && b.dormi >= 60) {
+      tmElements_t t;
+      breakTime((time_t)(nuitDebut + b.fin * 60), t);
+      ajouterNuit({t.Day, t.Month, (uint16_t)b.dormi, (uint8_t)b.note, (uint8_t)b.reveils});
+      if (suivreJour(secondes(), sensor.getCounter())) sensor.resetStepCounter();
+      if (b.dormi > jour.nDormi) {  // la plus longue du jour, si on fait aussi la sieste
+        jour.nFin = t.Hour * 60 + t.Minute;
+        breakTime((time_t)(nuitDebut + b.debut * 60), t);
+        jour.nDebut = t.Hour * 60 + t.Minute;
+        jour.nDormi = b.dormi;
+        jour.nAgite = b.agite;
+        jour.nReveils = min(b.reveils, 255);
+        jour.nNote = b.note;
+        sauverJour();
+      }
+    }
+  }
+  void dessinerBilan() {
+    char t[32];
+    Bilan b = calculerBilan();
+    ecran(T("Sommeil", "Sleep"));
+    if (!b.portee || b.debut < 0) {
+      centre(!nuitNb ? T("Pas de nuit", "No night yet") : b.portee ? T("Nuit trop courte", "Too short") : T("Aucun mouvement", "No movement"), 95);
+      if (!b.portee) centre(T("montre portée ?", "watch worn?"), 120);
+      return;
+    }
+    tmElements_t d, f;
+    breakTime((time_t)(nuitDebut + b.debut * 60), d);
+    breakTime((time_t)(nuitDebut + b.fin * 60), f);
+    snprintf(t, sizeof t, "%02d:%02d - %02d:%02d", d.Hour, d.Minute, f.Hour, f.Minute);
+    centre(t, 62);
+    snprintf(t, sizeof t, "%d:%02d", b.dormi / 60, b.dormi % 60);
+    chiffres(t, 98, &DSEG7_Classic_Bold_25);
+    snprintf(t, sizeof t, T("Qualité %d/100", "Quality %d/100"), b.note);
+    centre(t, 120);
+    snprintf(t, sizeof t, b.reveils > 1 ? T("%d réveils", "%d wake-ups") : T("%d réveil", "%d wake-up"), b.reveils);
+    centre(t, 139);
+    // agitation au fil de la nuit
+    const int L = 190, H = 24, Y = 174;
+    display.drawFastHLine(5, Y, L, ENCRE);
+    for (int x = 0; x < L; x++) {
+      int i0 = x * nuitNb / L, n = 0;
+      for (int i = i0 - 3; i <= i0 + 3; i++) n += nuitBit(i);
+      if (n) display.drawFastVLine(5 + x, Y - n * H / 7, n * H / 7, ENCRE);
+    }
+  }
+  void dessinerNuits() {
+    Nuit n[7];
+    int nb = lireNuits(n);
+    ecran(T("7 nuits", "7 nights"));
+    if (!nb) centre(T("Pas de nuit", "No night yet"), 100);
+    for (int i = 0; i < nb; i++) {
+      char t[32];
+      snprintf(t, sizeof t, "%02d/%02d %2dh%02d %3d", n[i].jour, n[i].mois, n[i].dormi / 60, n[i].dormi % 60, n[i].note);
+      centre(t, 64 + i * 18);
+    }
+  }
+  bool sommeil() {
+    int vue = 0;  // 0 accueil, 1 bilan, 2 les 7 nuits
+    while (true) {
+      if (vue == 1) dessinerBilan();
+      else if (vue == 2) dessinerNuits();
+      else {
+        ecran(T("Sommeil", "Sleep"));
+        if (nuitActive) {
+          tmElements_t t;
+          breakTime((time_t)nuitDebut, t);
+          char h[24];
+          snprintf(h, sizeof h, T("depuis %02d:%02d", "since %02d:%02d"), t.Hour, t.Minute);
+          centre(T("Nuit en cours", "Night running"), 90);
+          centre(h, 115);
+        } else {
+          centre(T("Au coucher :", "At bedtime:"), 90);
+          centre(T("bouton départ", "press start"), 115);
+        }
+      }
+      if (vue) etiquettes(T("retour", "back"), "menu", "", "");
+      else etiquettes(T("retour", "back"), nuitActive ? T("arrêt", "stop") : T("départ", "start"), nuitActive ? "" : T("bilan", "report"), T("7 nuits", "7 nights"));
+      display.display(false);
+      Evt e = lire(30000);
+      if (e.b == SORTIE || e.b == RIEN) return false;
+      if (vue) {
+        if (e.b == MENU) return true;
+        if (e.b == RETOUR) vue = 0;
+        continue;
+      }
+      if (e.b == RETOUR) return true;
+      if (e.b == HAUT && !nuitActive) vue = 1;
+      if (e.b == BAS) vue = 2;
+      if (e.b == MENU) {
+        if (!nuitActive) { commencerNuit(); return false; }
+        finirNuit();
+        vue = 1;
+      }
+    }
   }
 
   // Si le minuteur se termine d'ici "marge" ms, attend éveillé la seconde exacte
@@ -114,6 +326,7 @@ class Montre : public Watchy {
     }
   }
   void raccourci(uint8_t b) {
+    if (!auMenu(b == HAUT ? 1 : b == BAS ? 2 : 3)) return;  // outil masqué
     vibMotor(60, 2);
     vider();
     if (b == HAUT) chrono();
@@ -137,6 +350,7 @@ class Montre : public Watchy {
       esp_sleep_enable_timer_wakeup((uint64_t)reste * 1000);
     }
 #endif
+    basculer(M_CADRAN);
     deepSleep();
   }
 
@@ -172,6 +386,12 @@ class Montre : public Watchy {
       revRepet = secondes() + 300;
     } else {
       revNb = 0;
+      if (nuitActive && s - nuitDebut > 3 * 3600) {  // réveil arrêté : bilan de la nuit
+        finirNuit();
+        dessinerBilan();
+        display.display(false);
+        attendreAppui(30000);
+      }
     }
     afficherCadran(false);
     return true;
@@ -179,6 +399,7 @@ class Montre : public Watchy {
 
   // Vibre jusqu'à un appui (1 min au plus). Vrai = à répéter dans 5 min.
   bool sonner(const char *titre, bool reveil) {
+    Mode m(M_SONNERIE);
     RTC.read(currentTime);
     ecran(titre);
     grand(currentTime.Hour, currentTime.Minute, 120);
@@ -223,6 +444,7 @@ class Montre : public Watchy {
     if (fLec == fEcr) return {RIEN, 0, false};
     Evt e = {fB[fLec], fT[fLec], false};
     fLec = (fLec + 1) & 7;
+    compter(N_APPUIS);
     dernier = e.b;
     dernierT = e.t;
 #ifdef ESSAI
@@ -255,15 +477,21 @@ class Montre : public Watchy {
     String r;
     for (; *s; s++) {
       if ((uint8_t)*s == 0xC3) {
-        s++;
-        r += (uint8_t)*s == 0xA0 ? 'a' : (uint8_t)*s == 0xBB ? 'u' : 'e';
+        uint8_t k = *++s;
+        if (!k) break;
+        bool maj = k < 0xA0;
+        char l = "aaaaaaaceeeeiiiidnooooo/ouuuuyby"[k & 31];
+        r += maj ? (char)toupper(l) : l;
+      } else if ((uint8_t)*s >= 0x80) {  // autre caractère : un seul « ? »
+        while (((uint8_t)s[1] & 0xC0) == 0x80) s++;
+        r += '?';
       } else {
         r += *s;
       }
     }
     return r;
   }
-  void texte(const char *s, int x, int y, uint16_t coul = GxEPD_WHITE) {
+  void texte(const char *s, int x, int y, uint16_t coul = ENCRE) {
     display.setFont(&FreeMonoBold9pt7b);
     display.setTextColor(coul);
     display.setTextWrap(false);
@@ -271,12 +499,17 @@ class Montre : public Watchy {
     display.print(sansAccent(s));
     display.setTextWrap(true);
     for (int col = 0; *s; s++, col++) {
-      if ((uint8_t)*s != 0xC3) continue;
+      if ((uint8_t)*s != 0xC3) {
+        if ((uint8_t)*s >= 0x80) while (((uint8_t)s[1] & 0xC0) == 0x80) s++;
+        continue;
+      }
       uint8_t k = *++s;
+      if (!k) break;
+      if (k != 0xA9 && k != 0xA8 && k != 0xA0 && k != 0xB9 && k != 0xA2 && k != 0xAA && k != 0xAE && k != 0xB4 && k != 0xBB) continue;
       int cx = x + col * 11 + 5, cy = y - 12;
       for (int i = 0; i < 2; i++) {
         if (k == 0xA9) display.drawLine(cx - 1 + i, cy + 2, cx + 1 + i, cy, coul);                          // é
-        else if (k == 0xA8 || k == 0xA0) display.drawLine(cx - 1 + i, cy, cx + 1 + i, cy + 2, coul);        // è à
+        else if (k == 0xA8 || k == 0xA0 || k == 0xB9) display.drawLine(cx - 1 + i, cy, cx + 1 + i, cy + 2, coul);        // è à
         else {                                                                                              // ê û
           display.drawLine(cx - 2, cy + 2 - i, cx, cy - i, coul);
           display.drawLine(cx, cy - i, cx + 2, cy + 2 - i, coul);
@@ -285,12 +518,13 @@ class Montre : public Watchy {
     }
   }
   int largeur(const char *s) { return sansAccent(s).length() * 11; }
-  void centre(const char *s, int y, uint16_t coul = GxEPD_WHITE) { texte(s, 100 - largeur(s) / 2, y, coul); }
-  void droite(const char *s, int y, uint16_t coul = GxEPD_WHITE) { texte(s, 197 - largeur(s), y, coul); }
+  void centre(const char *s, int y, uint16_t coul = ENCRE) { texte(s, 100 - largeur(s) / 2, y, coul); }
+  void droite(const char *s, int y, uint16_t coul = ENCRE, int bord = 197) { texte(s, bord - largeur(s), y, coul); }
 
   void ecran(const char *titre) {
+    compter(N_ECRANS);
     display.setFullWindow();
-    display.fillScreen(GxEPD_BLACK);
+    display.fillScreen(FOND);
     if (titre) centre(titre, 42);
   }
   // Ce que fait chaque bouton, écrit à côté de lui
@@ -302,7 +536,7 @@ class Montre : public Watchy {
   }
   void chiffres(const char *t, int y, const GFXfont *police) {
     display.setFont(police);
-    display.setTextColor(GxEPD_WHITE);
+    display.setTextColor(ENCRE);
     int16_t x1, y1;
     uint16_t w, h;
     display.getTextBounds(t, 0, y, &x1, &y1, &w, &h);
@@ -327,12 +561,14 @@ class Montre : public Watchy {
   int liste(const char *const *noms, const char *const *infos, int n, int choix, bool complet) {
     while (true) {
       ecran(nullptr);
-      for (int i = 0; i < n; i++) {
-        int y = 20 + i * 27;
+      int premier = n > 7 ? constrain(choix - 3, 0, n - 7) : 0;  // 7 lignes visibles
+      if (n > 7) display.fillRect(198, premier * 200 / n, 2, 7 * 200 / n, ENCRE);
+      for (int i = premier; i < n && i < premier + 7; i++) {
+        int y = 20 + (i - premier) * 27;
         bool c = i == choix;
-        if (c) display.fillRect(0, y - 18, 200, 26, GxEPD_WHITE);
-        texte(noms[i], 5, y, c ? GxEPD_BLACK : GxEPD_WHITE);
-        if (infos && infos[i]) droite(infos[i], y, c ? GxEPD_BLACK : GxEPD_WHITE);
+        if (c) display.fillRect(0, y - 18, n > 7 ? 196 : 200, 26, ENCRE);
+        texte(noms[i], 5, y, c ? FOND : ENCRE);
+        if (infos && infos[i]) droite(infos[i], y, c ? FOND : ENCRE, n > 7 ? 193 : 197);
       }
       display.display(!complet);
       complet = false;
@@ -348,27 +584,37 @@ class Montre : public Watchy {
   }
 
   void menu() {
-    static const char *const NOMS[] = {T("Cadrans", "Faces"), T("Chronomètre", "Stopwatch"), T("Minuteur", "Timer"),
-                                       T("Réveil", "Alarm"), T("Tachymètre", "Tachymeter"),
-                                       T("Réglages", "Settings")};
-    int choix = 0;
+    Mode m(M_MENU);
+    int choix = 0;  // rang dans NOM_MENU
     bool suite = true;
     while (suite) {
       char rev[8];
       snprintf(rev, sizeof rev, "%02d:%02d", revH, revM);
       const char *marche = T("marche", "on");
-      const char *infos[6] = {nullptr, chrDebut ? marche : nullptr, minFin ? marche : minReste ? "pause" : nullptr,
-                              revMode ? rev : nullptr, nullptr, nullptr};
-      int r = liste(NOMS, infos, 6, choix, true);
+      const char *infos[NB_MENU] = {nullptr, chrDebut ? marche : nullptr, minFin ? marche : minReste ? "pause" : nullptr,
+                              revMode ? rev : nullptr, nuitActive ? marche : nullptr, nullptr, voyage ? T("voy.", "trip") : nullptr, nullptr, nullptr};
+      const char *noms[NB_MENU], *vus[NB_MENU];
+      int rang[NB_MENU], n = 0, place = 0;
+      for (int i = 0; i < NB_MENU; i++) {
+        if (!auMenu(i)) continue;
+        if (i == choix) place = n;
+        noms[n] = NOM_MENU[i];
+        vus[n] = infos[i];
+        rang[n++] = i;
+      }
+      int r = liste(noms, vus, n, place, true);
       if (r < 0) break;
-      choix = r;
-      switch (r) {
+      choix = rang[r];
+      switch (choix) {
         case 0: suite = choisirCadran(); break;
         case 1: suite = chrono(); break;
         case 2: suite = minuteur(); break;
         case 3: suite = reglerReveil(); break;
-        case 4: suite = tachymetre(); break;
-        case 5: suite = reglages(); break;
+        case 4: suite = sommeil(); break;
+        case 5: suite = meteo(); break;
+        case 6: suite = heuresMonde(); break;
+        case 7: suite = tachymetre(); break;
+        case 8: suite = reglages(); break;
       }
     }
     afficherCadran(false);
@@ -395,6 +641,7 @@ class Montre : public Watchy {
   }
 
   bool chrono() {
+    Mode m(M_CHRONO);
     bool complet = true;
     uint32_t actif = millis();
     while (true) {
@@ -436,14 +683,16 @@ class Montre : public Watchy {
   }
 
   bool minuteur() {
+    Mode m(M_MINUTEUR);
     bool complet = true;
+    int repetitions = 0;
     uint32_t actif = millis();
     while (true) {
       bool regle = !minFin && !minReste;
       ecran(T("Minuteur", "Timer"));
       int64_t r = minFin ? minFin - maintenant() : minReste;
       if (r < 0) r = 0;
-      duree(regle ? minDuree * 60000LL : r + 999, 120);
+      duree(regle ? minDuree * 1000LL : r + 999, 120);
       if (!minFin && minReste) centre(T("en pause", "paused"), 155);
       if (regle) etiquettes(T("retour", "back"), T("départ", "start"), "+", "-");
       else etiquettes(T("retour", "back"), minFin ? "pause" : T("reprise", "resume"), "", T("annuler", "cancel"));
@@ -461,11 +710,14 @@ class Montre : public Watchy {
       if (e.b == RETOUR) return false;
       if (regle) {
         while (e.b == HAUT || e.b == BAS) {
-          int pas = e.repete ? 5 : 1;
-          minDuree = constrain(minDuree + (e.b == HAUT ? pas : -pas), 1, 600);
+          // bouton gardé enfoncé : de minute en minute, puis de 5 en 5
+          repetitions = e.repete ? repetitions + 1 : 0;
+          int pas = !e.repete ? minPas : repetitions < 6 ? 60 : 300;
+          minDuree = e.b == HAUT ? (minDuree / pas + 1) * pas : (minDuree - 1) / pas * pas;
+          minDuree = constrain(minDuree, (int)minPas, 36000);
           e = prendre();
         }
-        if (e.b == MENU) { minFin = enMs(e.t) + minDuree * 60000LL; sauver(); }
+        if (e.b == MENU) { minFin = enMs(e.t) + minDuree * 1000LL; sauver(); }
       } else if (e.b == MENU) {
         if (minFin) { minReste = max<int64_t>(1, minFin - enMs(e.t)); minFin = 0; }
         else { minFin = enMs(e.t) + minReste; minReste = 0; }
@@ -478,10 +730,10 @@ class Montre : public Watchy {
 
   // Réglage de valeurs : haut/bas change, menu = suivant, retour = précédent
   void champ(const char *t, int x, int y, bool actif) {
-    if (actif) display.fillRect(x - 4, y - 16, largeur(t) + 8, 23, GxEPD_WHITE);
-    texte(t, x, y, actif ? GxEPD_BLACK : GxEPD_WHITE);
+    if (actif) display.fillRect(x - 4, y - 16, largeur(t) + 8, 23, ENCRE);
+    texte(t, x, y, actif ? FOND : ENCRE);
   }
-  void souligner(int c) { display.fillRect(c == 0 ? 8 : 112, 122, 82, 5, GxEPD_WHITE); }
+  void souligner(int c) { display.fillRect(c == 0 ? 8 : 112, 122, 82, 5, ENCRE); }
 
   bool reglerReveil() {
     int m = revMode, h = revH, mn = revM, c = 0;
@@ -510,6 +762,41 @@ class Montre : public Watchy {
           revRepet = 0;
           revNb = 0;
           derniereVerif = secondes();
+          sauver();
+          return true;
+        }
+        c++;
+      }
+    }
+  }
+
+  // Heure à laquelle la météo doit être prête
+  bool reglerMeteo() {
+    int m = meteoAuto, h = meteoHeure / 60, mn = meteoHeure % 60, c = 0;
+    bool complet = true;
+    while (true) {
+      ecran(T("Météo prête à", "Weather ready by"));
+      grand(h, mn, 113);
+      if (c > 0) souligner(c - 1);
+      const char *mode = NOM_MODE[m ? 2 : 0];
+      champ(mode, 100 - largeur(mode) / 2, 154, c == 0);
+      etiquettes(T("retour", "back"), c == 2 || !m ? T("valider", "ok") : T("suite", "next"), "+", "-");
+      display.display(!complet);
+      complet = false;
+      Evt e = lire(30000, true);
+      if (e.b == RIEN || e.b == SORTIE) return false;
+      while (e.b == HAUT || e.b == BAS) {
+        int s = e.b == HAUT ? 1 : -1;
+        if (c == 0) m = !m;
+        if (c == 1) h = (h + s + 24) % 24;
+        if (c == 2) mn = (mn + s * 5 + 60) % 60;
+        e = prendre();
+      }
+      if (e.b == RETOUR && c-- == 0) return true;
+      if (e.b == MENU) {
+        if (c == 2 || !m) {
+          meteoAuto = m;
+          meteoHeure = h * 60 + mn;
           sauver();
           return true;
         }
@@ -597,28 +884,500 @@ class Montre : public Watchy {
 
   bool reglages() {
     static const char *const NOMS[] = {T("Heure et date", "Time & date"), T("Heure Internet", "Internet time"), "Wi-Fi",
+                                       T("Menus", "Menus"), T("Minuteur", "Timer"),
+                                       T("Objectif", "Goal"), T("Rappel bouger", "Move alert"), T("Météo prête", "Weather by"), T("Journal", "Usage log"),
                                        T("Accéléromètre", "Accelerometer"), T("Vibreur", "Vibration"), T("Infos", "About")};
     int choix = 0;
+    bool complet = true;
     while (true) {
-      int r = liste(NOMS, nullptr, 6, choix, true);
+      char obj[16], met[8];
+      snprintf(met, sizeof met, "%02d:%02d", meteoHeure / 60, meteoHeure % 60);
+      snprintf(obj, sizeof obj, T("%d pas", "%d"), objectif);
+      const char *infosR[12] = {nullptr, nullptr, nullptr, menuClair ? T("clair", "light") : T("sombre", "dark"),
+                               minPas == 10 ? T("pas 10 s", "10 s step") : T("pas 30 s", "30 s step"),
+                               objectif ? obj : T("coupé", "off"), rappelBouger ? T("oui", "on") : T("non", "off"), meteoAuto ? met : T("coupé", "off"), journalActif ? T("oui", "on") : T("non", "off"), nullptr, nullptr, nullptr};
+      int r = liste(NOMS, infosR, 12, choix, complet);
+      complet = true;
       if (r == -1) return true;
       if (r < 0) return false;
       choix = r;
       if (r == 0 && !reglerHeure()) return false;
       if (r == 1) heureInternet();
-      if (r == 2) {
-        setupWifi();
-        display.epd2.setBusyCallback(0);
-        vider();
-        if (lire(30000).b == SORTIE) return false;
-      }
-      if (r == 3) showAccelerometer();
-      if (r == 4) vibMotor(100, 10);
-      if (r == 5) {
+      if (r == 2 && !wifi()) return false;
+      if (r == 3) { menuClair = !menuClair; sauver(); }
+      if (r == 4) { minPas = minPas == 10 ? 30 : 10; sauver(); complet = false; }
+      if (r == 5) { objectif = objectif >= 12000 ? 0 : objectif ? objectif + 2000 : 4000; sauver(); complet = false; }
+      if (r == 6) { rappelBouger = !rappelBouger; bougeDepuis = 0; sauver(); complet = false; }
+      if (r == 7 && !reglerMeteo()) return false;
+      if (r == 8 && !ecranJournal()) return false;
+      if (r == 9) showAccelerometer();
+      if (r == 10) vibMotor(100, 10);
+      if (r == 11) {
         infos();
-        if (lire(30000).b == SORTIE) return false;
+        Evt e = lire(30000);
+        if (e.b == SORTIE) return false;
+        if (e.b == HAUT) {
+          aPropos();
+          if (lire(60000).b == SORTIE) return false;
+        }
       }
       vider();
+    }
+  }
+
+  // Journal d'utilisation : temps éveillé par mode depuis minuit. Le détail est sur la page web.
+  bool ecranJournal() {
+    bool complet = true;
+    while (true) {
+      basculer(modeCourant);  // met les temps à jour
+      ecran(nullptr);
+      if (!journalActif) {
+        centre(T("Journal coupé", "Log is off"), 80);
+        centre(T("Temps par mode", "Time per mode"), 112);
+        centre(T("et batterie", "and battery"), 132);
+      } else {
+        int y = 42;
+        for (int i = 0; i < NB_MODES; i++) {
+          uint32_t s = jour.ms[i] / 1000;
+          if (!s) continue;
+          char t[16];
+          if (s < 60) snprintf(t, sizeof t, "%lu s", (unsigned long)s);
+          else if (s < 3600) snprintf(t, sizeof t, "%lu min", (unsigned long)s / 60);
+          else snprintf(t, sizeof t, "%luh%02lu", (unsigned long)s / 3600, (unsigned long)s / 60 % 60);
+          texte(NOM_USAGE[i], 3, y);
+          droite(t, y);
+          y += 18;
+        }
+      }
+      etiquettes(T("retour", "back"), journalActif ? T("couper", "turn off") : T("activer", "turn on"), journalActif ? T("depuis 0 h", "today") : "", "");
+      display.display(!complet);
+      complet = false;
+      Evt e = lire(30000);
+      if (e.b == SORTIE || e.b == RIEN) return false;
+      if (e.b == RETOUR) return true;
+      if (e.b == MENU) {
+        basculer(modeCourant);
+        journalActif = !journalActif;
+        jour.suivi |= journalActif;
+        sauverReglagesJournal();
+      }
+    }
+  }
+
+  // Wi-Fi : montre le réseau enregistré, le teste, ou en enregistre un autre
+  // depuis un téléphone. L'ancien n'est remplacé que si un nouveau est envoyé.
+  bool wifi() {
+    String reseau = reseauEnregistre();
+    const char *etat = "";
+    while (true) {
+      ecran("Wi-Fi");
+      if (reseau.length()) {
+        centre(T("Enregistré :", "Saved network:"), 80);
+        centre(reseau.substring(0, 18).c_str(), 105);
+      } else {
+        centre(T("Aucun réseau", "No network"), 90);
+      }
+      centre(etat, 145);
+      etiquettes(T("retour", "back"), T("changer", "change"), reseau.length() ? T("tester", "test") : "", "");
+      display.display(false);
+      Evt e = lire(30000);
+      if (e.b == SORTIE || e.b == RIEN) return false;
+      if (e.b == RETOUR) return true;
+      if (e.b == HAUT && reseau.length()) {
+        ecran("Wi-Fi");
+        centre(T("Connexion...", "Connecting..."), 105);
+        display.display(true);
+        Mode m(M_WIFI);
+        etat = connecter(20000) ? T("Connecté", "Connected") : T("Pas de réponse", "No answer");
+        WiFi.mode(WIFI_OFF);
+        vider();
+      }
+      if (e.b == MENU) {
+        int r = portail();
+        if (r < 0) return false;
+        reseau = reseauEnregistre();
+        bool perdue = false;
+        if (r > 0) {  // vérifie tout de suite les villes
+          majMeteo();
+          if (WIFI_CONFIGURED)
+            for (const Ville &v : villes) perdue |= v.nom[0] && !v.situee;
+        }
+        etat = perdue ? T("Ville inconnue", "Unknown city") : r == 1 ? T("Connecté", "Connected") : r ? T("Choix notés", "Choices saved") : T("Rien de changé", "No change");
+      }
+    }
+  }
+  String reseauEnregistre() {
+    WiFiManager wm;
+    wm.setDebugOutput(false);
+    WiFi.mode(WIFI_STA);
+    String s = wm.getWiFiSSID(true);
+    WiFi.mode(WIFI_OFF);
+    return s;
+  }
+  static void cocher(char *attributs, int i) {
+    snprintf(attributs, 48, "type='checkbox' style='width:auto'%s", (menuCaches >> i) & 1 ? "" : " checked");
+  }
+  bool surReseau = false;  // essais seulement
+  // 1 = nouveau réseau connecté, 0 = annulé ou temps écoulé, -1 = une alarme a sonné
+  int portail() {
+    Mode m(M_PORTAIL);
+    ecran("Wi-Fi");
+    texte(T("Sur le téléphone :", "On your phone:"), 1, 68);
+    texte(T("1. Wi-Fi :", "1. Join Wi-Fi:"), 1, 92);
+    texte("   " WIFI_AP_SSID, 1, 111);
+    texte(T("2. Ouvrir la page", "2. Open the page"), 1, 135);
+    texte("   192.168.4.1", 1, 154);
+    texte(T("3. Choisir Wi-Fi,", "3. Choose Wi-Fi,"), 1, 178);
+    texte(T("   villes et menu", "   cities, menu"), 1, 196);
+    texte(T("annuler", "cancel"), 3, 14);
+    display.display(false);
+    WiFiManager wm;
+    wm.setDebugOutput(false);
+    wm.setConfigPortalBlocking(false);
+    wm.setSaveConnectTimeout(15);
+    wm.setTitle("Multicadrans");
+    String tete = pageTete();  // doit durer autant que la page
+    wm.setCustomHeadElement(tete.c_str());
+    // Page « Setup » : les villes de la météo
+    static const char *const ID[NB_VILLES] = {"v1", "v2", "v3", "v4", "v5"};
+    static const char *const TITRE[NB_VILLES] = {T("Ville 1 (aussi sur le cadran)", "City 1 (also on the watch face)"),
+                                                 T("Ville 2", "City 2"), T("Ville 3", "City 3"), T("Ville 4", "City 4"), T("Ville 5", "City 5")};
+    WiFiManagerParameter *champs[NB_VILLES];
+    for (int i = 0; i < NB_VILLES; i++) {
+      champs[i] = new WiFiManagerParameter(ID[i], TITRE[i], villes[i].nom, 31);
+      wm.addParameter(champs[i]);
+    }
+    // ... et les outils à montrer dans le menu. Une case décochée revient vide.
+    WiFiManagerParameter titreMenu(T("<h2>Outils affichés dans le menu</h2>", "<h2>Tools shown in the menu</h2>"));
+    wm.addParameter(&titreMenu);
+    static const char *const IDM[NB_MENU] = {"", "o1", "o2", "o3", "o4", "o5", "o6", "o7", ""};
+    char attributs[NB_MENU][48];
+    WiFiManagerParameter *cases[NB_MENU] = {};
+    for (int i = 1; i < NB_MENU - 1; i++) {
+      cocher(attributs[i], i);
+      cases[i] = new WiFiManagerParameter(IDM[i], NOM_MENU[i], "1", 1, attributs[i], WFM_LABEL_AFTER);
+      wm.addParameter(cases[i]);
+    }
+    const char *pages[] = {"wifi", "param", "custom", "exit"};
+    wm.setMenu(pages, 4);
+    wm.setCustomMenuHTML(T("<form action='/journal' method='get'><button>Pas, nuits et journal</button></form><br/>\n",
+                           "<form action='/journal' method='get'><button>Steps, sleep and log</button></form><br/>\n"));
+    if (suivreJour(secondes(), sensor.getCounter())) sensor.resetStepCounter();
+    sauverJour();
+    wm.setWebServerCallback([&]() { routesJournal(wm, tete); });
+    bool envoi = false;
+    wm.setSaveParamsCallback([&envoi]() { envoi = true; });
+#ifdef ESSAI
+    if (surReseau) {  // page servie sur le réseau de la maison, pour l'essayer depuis un PC
+      connecter(20000);
+      wm.startWebPortal();
+      Serial.printf("ETAT ip=%s libre=%u\n", WiFi.localIP().toString().c_str(), (unsigned)ESP.getFreeHeap());
+    } else
+#endif
+    wm.startConfigPortal(WIFI_AP_SSID);
+    vider();
+    int r = 0;  // 2 = villes notées
+    uint32_t t0 = millis();
+    while (millis() - t0 < 300000) {
+      if (wm.process()) { r = 1; break; }
+      if (envoi) {
+        envoi = false;
+        r = 2;
+        noterVilles(champs);
+        menuCaches = 0;
+        for (int i = 1; i < NB_MENU - 1; i++)
+          if (cases[i]->getValue()[0] != '1') menuCaches |= 1 << i;
+        sauver();
+        for (int i = 1; i < NB_MENU - 1; i++) {  // la page peut être rouverte
+          cases[i]->setValue("1", 1);
+          cocher(attributs[i], i);
+        }
+      }
+      if (!wm.getConfigPortalActive() && !surReseau) break;  // « Exit »
+      if (prendre().b == RETOUR) break;
+      if (millis() - derniereEch > 300) {
+        derniereEch = millis();
+        if (echeances()) { r = -1; break; }
+      }
+      delay(5);
+    }
+    if (wm.getConfigPortalActive()) wm.stopConfigPortal();
+    if (surReseau) wm.stopWebPortal();
+    WiFi.mode(WIFI_OFF);
+    for (int i = 0; i < NB_VILLES; i++) delete champs[i];
+    for (int i = 1; i < NB_MENU - 1; i++) delete cases[i];
+    vider();
+    return r;
+  }
+  // Page « Pas, nuits et journal » : le téléphone lit /journal.csv et dessine tout lui-même
+  static void routesJournal(WiFiManager &wm, const String &tete) {
+    WebServer *srv = wm.server.get();
+    srv->on("/journal", HTTP_GET, [srv, &tete]() {
+      srv->setContentLength(CONTENT_LENGTH_UNKNOWN);
+      srv->send(200, "text/html; charset=utf-8", "");
+      srv->sendContent("<!DOCTYPE html><html><head><meta charset='utf-8'><meta name='viewport' content='width=device-width,initial-scale=1'><title>Multicadrans</title>");
+      srv->sendContent(tete);
+      String s = "</head><body><div class='wrap'><div id='j'></div></div><script>var NUITS=[";
+      Nuit n[7];
+      int nb = lireNuits(n);
+      char t[48];
+      for (int i = 0; i < nb; i++) {
+        snprintf(t, sizeof t, "[%d,%d,%d,%d,%d],", n[i].jour, n[i].mois, n[i].dormi, n[i].note, n[i].reveils);
+        s += t;
+      }
+      s += "],ACTIF=";
+      s += journalActif;
+      s += ",PLEIN=";
+      s += journalPlein;
+      s += ",PRIS=";
+      s += journalPris;
+      s += ";";
+      srv->sendContent(s);
+      srv->sendContent(FPSTR(PAGE_JOURNAL));
+      srv->sendContent("");
+    });
+    srv->on("/journal.csv", HTTP_GET, [srv]() {  // ?mois=2 : seulement les plus récents
+      basculer(modeCourant);
+      int maxi = srv->hasArg("mois") ? constrain(srv->arg("mois").toInt(), 1, 120) : 120;
+      if (!srv->hasArg("mois")) srv->sendHeader("Content-Disposition", "attachment; filename=\"multicadrans.csv\"");
+      srv->sendHeader("Cache-Control", "no-store");
+      srv->setContentLength(CONTENT_LENGTH_UNKNOWN);
+      srv->send(200, "text/csv; charset=utf-8", "");
+      srv->sendContent(ENTETE_CSV);
+      if (disque()) {
+        String *noms = new String[maxi];
+        int nb = listerMois(noms, maxi);
+        static char tampon[1024];
+        for (int i = 0; i < nb; i++) {
+          File f = LittleFS.open(noms[i]);
+          int l;
+          while (f && (l = f.read((uint8_t *)tampon, sizeof tampon)) > 0) srv->sendContent(tampon, l);
+        }
+        delete[] noms;
+      }
+      if (jour.j) srv->sendContent(ligneCsv(jour, true));
+      srv->sendContent("");
+    });
+    srv->on("/journal/ok", HTTP_POST, [srv]() {
+      journalPris = jour.j - 1;  // le jour en cours n'est pas complet
+      if (disque()) faireDeLaPlace();
+      sauverReglagesJournal();
+      srv->sendHeader("Location", "/journal");
+      srv->send(303, "text/plain", "");
+    });
+    srv->on("/journal/effacer", HTTP_POST, [srv]() {
+      effacerJournal();
+      srv->sendHeader("Location", "/journal");
+      srv->send(303, "text/plain", "");
+    });
+  }
+  void noterVilles(WiFiManagerParameter **champs) {
+    Ville avant[NB_VILLES];
+    Releve rAvant[NB_VILLES];
+    memcpy(avant, villes, sizeof villes);
+    memcpy(rAvant, releves, sizeof releves);
+    memset(villes, 0, sizeof villes);
+    memset(releves, 0, sizeof releves);
+    int n = 0;
+    for (int i = 0; i < NB_VILLES; i++) {
+      String s = champs[i]->getValue();
+      s.trim();
+      if (!s.length()) continue;
+      int k = 0;
+      while (k < NB_VILLES && s != avant[k].nom) k++;
+      if (k < NB_VILLES) { villes[n] = avant[k]; releves[n] = rAvant[k]; }  // inchangée
+      else {
+        strlcpy(villes[n].nom, s.c_str(), sizeof villes[n].nom);
+        for (const GrandeVille &g : GRANDES_VILLES)
+          if (s.equalsIgnoreCase(g.nom)) {
+            strlcpy(villes[n].nom, g.nom, sizeof villes[n].nom);
+            villes[n].lat = g.lat;
+            villes[n].lon = g.lon;
+            villes[n].situee = true;
+            break;
+          }
+      }
+      n++;
+    }
+    meteoEssai = cadranEssai = 0;
+    sauverVilles();
+    sauverReleves();
+  }
+
+  // Toutes les villes en une seule connexion. Renvoie un message d'erreur, ou "".
+  const char *majMeteo() {
+    Mode mode(M_WIFI);
+    ecran(T("Météo", "Weather"));
+    centre(T("Connexion...", "Connecting..."), 105);
+    display.display(true);
+    const char *m = T("Wi-Fi absent", "No Wi-Fi");
+    int64_t s = secondes();
+    meteoEssai = s;
+    if (connecter(12000)) {
+      m = "";
+      for (int i = 0; i < NB_VILLES; i++)
+        if (villes[i].nom[0] && !relever(i, s)) m = villes[i].situee ? T("Pas de réponse", "No answer") : T("Ville inconnue", "Unknown city");
+      sauverReleves();
+    }
+    WiFi.mode(WIFI_OFF);
+    vider();
+    return m;
+  }
+  static const uint8_t *iconeMeteo(uint8_t c) {
+    int k = codeOWM(c);
+    return k == 800 ? f_7seg::sunny : k == 801 ? f_7seg::cloudsun : k > 801 ? f_7seg::cloudy : k >= 700 ? f_7seg::atmosphere
+         : k >= 600 ? f_7seg::snow : k >= 500 ? f_7seg::rain : k >= 300 ? f_7seg::drizzle : f_7seg::thunderstorm;
+  }
+  String couper(const char *s, int maxi) {  // sans casser un accent
+    String nom = s;
+    while (largeur(nom.c_str()) > maxi) {
+      int l = nom.length() - 1;
+      while (l > 0 && ((uint8_t)nom[l] & 0xC0) == 0x80) l--;
+      nom = nom.substring(0, l);
+    }
+    return nom;
+  }
+
+  // Heures du monde : la maison et les villes de la météo. MENU met la montre
+  // à l'heure de la ligne choisie (mode voyage), ou la ramène à la maison.
+  int64_t utc() {
+    RTC.read(currentTime);
+    return (int64_t)makeTime(currentTime) - ecartUTC(currentTime);
+  }
+  int ecartMaisonA(int64_t u) {
+    tmElements_t t;
+    breakTime((time_t)(u + GMT_OFFSET_SEC), t);
+    return ecartMaison(t);
+  }
+  bool heuresMonde() {
+    int nb = 0, choix = 0;
+    bool inconnu = false;
+    while (nb < NB_VILLES && villes[nb].nom[0]) inconnu |= !villes[nb++].fuseau;
+    if (inconnu) majMeteo();
+    if (voyage)
+      for (int i = 0; i < nb; i++) if (!strcmp(villes[i].nom, voyageNom)) choix = i + 1;
+    bool complet = true;
+    uint32_t actif = millis();
+    while (true) {
+      int64_t u = utc();
+      int32_t jourIci = secondes() / 86400;
+      ecran(nullptr);
+      for (int i = 0; i <= nb; i++) {
+        int y = 43 + i * 26;
+        uint16_t c = i == choix ? FOND : ENCRE;
+        if (i == choix) display.fillRect(0, y - 18, 200, 25, ENCRE);
+        bool connu = !i || villes[i - 1].fuseau;
+        texte(couper(i ? villes[i - 1].nom : T("Maison", "Home"), 110).c_str(), 4, y, c);
+        char t[16] = "--:--";
+        if (connu) {
+          int64_t l = u + (i ? villes[i - 1].ecart : ecartMaisonA(u));
+          tmElements_t h;
+          breakTime((time_t)l, h);
+          int dj = (int32_t)(l / 86400) - jourIci;
+          snprintf(t, sizeof t, "%s%02d:%02d", dj > 0 ? "+1 " : dj < 0 ? "-1 " : "", h.Hour, h.Minute);
+        }
+        droite(t, y, c);
+      }
+      etiquettes(T("retour", "back"), T("mettre à l'heure", "set watch"), voyage ? T("voyage", "travel") : "", "");
+      display.display(!complet);
+      complet = false;
+      RTC.read(currentTime);
+      Evt e = lire((60 - currentTime.Second) * 1000 + 50);
+      if (e.b == SORTIE) return false;
+      if (e.b != RIEN) actif = millis();
+      while (e.b == HAUT || e.b == BAS) {
+        choix = (choix + (e.b == HAUT ? nb : 1)) % (nb + 1);
+        e = prendre();
+      }
+      if (e.b == RETOUR) return true;
+      if (e.b == MENU && (!choix || villes[choix - 1].fuseau)) {
+        mettreHeure(choix ? villes[choix - 1].ecart : ecartMaisonA(utc()), choix ? villes[choix - 1].nom : nullptr);
+        return false;
+      }
+      if (millis() - actif > 119000) return false;
+    }
+  }
+  void mettreHeure(int32_t ecart, const char *ville) {
+    int64_t s = secondes();
+    tmElements_t t;
+    breakTime((time_t)s, t);
+    int32_t ds = ecart - ecartUTC(t);
+    voyage = ville != nullptr;
+    voyageEcart = voyage ? ecart : 0;
+    strlcpy(voyageNom, voyage ? ville : "", sizeof voyageNom);
+    if (ds) {
+      breakTime((time_t)(secondes() + ds), t);
+      RTC.set(t);
+      decalerTout(ds);
+      derniereVerif = secondes();  // un réveil « sauté » par le changement ne sonne pas
+    }
+    sauver();
+    vibMotor(60, 2);
+  }
+
+  bool meteo() {
+    static const char *const JOURS[] = {T("dim", "Sun"), T("lun", "Mon"), T("mar", "Tue"), T("mer", "Wed"), T("jeu", "Thu"), T("ven", "Fri"), T("sam", "Sat")};
+    int nb = 0;
+    while (nb < NB_VILLES && villes[nb].nom[0]) nb++;
+    if (!nb) {
+      ecran(T("Météo", "Weather"));
+      centre(T("Aucune ville :", "No city: see"), 90);
+      centre(T("Réglages, Wi-Fi", "Settings, Wi-Fi"), 115);
+      display.display(false);
+      return lire(15000).b == RETOUR;
+    }
+    const char *err = "";
+    // Le dernier relevé s'affiche tout de suite ; connexion seulement s'il en manque un
+    int64_t s = secondes();
+    if (!meteoFraiche(s, NB_HEURES * 3600LL) && (!meteoEssai || s < meteoEssai || s - meteoEssai > 3600)) err = majMeteo();
+    int v = 0;
+    while (true) {
+      const Releve &r = releves[v];
+      ecran(nullptr);
+      centre(couper(villes[v].nom, 198).c_str(), 36);
+      char t[40];
+      int temp;
+      uint8_t code;
+      s = secondes();
+      int etat = tempsActuel(r, s, temp, code);
+      if (etat < 0) {
+        centre(!villes[v].situee && WIFI_CONFIGURED ? T("Ville inconnue", "Unknown city") : *err ? err : r.quand && s > r.quand ? T("Relevé trop ancien", "Data too old") : T("Pas de données", "No data"), 105);
+      } else {
+        display.drawBitmap(20, 46, iconeMeteo(code), 48, 32, ENCRE);
+        display.setFont(&DSEG7_Classic_Bold_25);
+        display.setTextColor(ENCRE);
+        snprintf(t, sizeof t, "%d", temp);
+        int16_t x1, y1;
+        uint16_t w, h1;
+        display.getTextBounds(t, 0, 75, &x1, &y1, &w, &h1);
+        display.setCursor(152 - w - x1, 75);
+        display.print(t);
+        display.drawBitmap(160, 52, f_7seg::celsius, 26, 20, ENCRE);
+        centre(nomTemps(code), 98);
+        snprintf(t, sizeof t, T("vent %d km/h", "wind %d km/h"), r.vent);
+        centre(*err ? err : etat ? T("(prévision)", "(forecast)") : t, 116);
+        int passes = s / 86400 - r.quand / 86400;  // jours déjà passés
+        for (int i = passes; i < 3; i++) {
+          tmElements_t d;
+          breakTime((time_t)(r.quand + i * 86400LL), d);
+          snprintf(t, sizeof t, "%s %d/%d %d%%", JOURS[d.Wday - 1], r.mini[i], r.maxi[i], r.pluie[i]);
+          centre(t, 138 + (i - passes) * 18);
+        }
+        tmElements_t h;
+        breakTime((time_t)r.quand, h);
+        if (passes) snprintf(t, sizeof t, "%02d/%02d", h.Day, h.Month);
+        else snprintf(t, sizeof t, "%02d:%02d", h.Hour, h.Minute);
+      }
+      etiquettes(T("retour", "back"), T("relire", "update"), nb > 1 ? T("ville", "city") : "", etat < 0 ? "" : t);
+      display.display(false);
+      Evt e = lire(60000);
+      if (e.b == SORTIE || e.b == RIEN) return false;
+      while (e.b == HAUT || e.b == BAS) {
+        v = (v + (e.b == HAUT ? nb - 1 : 1)) % nb;
+        e = prendre();
+      }
+      if (e.b == RETOUR) return true;
+      if (e.b == MENU) err = majMeteo();
     }
   }
 
@@ -631,7 +1390,8 @@ class Montre : public Watchy {
     int64_t avant = secondes();
     uint32_t t0 = millis();
     const char *m = T("Wi-Fi absent", "No Wi-Fi");
-    if (connectWiFi()) {
+    Mode mode(M_WIFI);
+    if (connecter(20000)) {
       m = T("Erreur", "Failed");
       int d = ecartUTC(currentTime);
       if (syncNTP(d)) {
@@ -654,6 +1414,20 @@ class Montre : public Watchy {
     lire(5000);
   }
 
+  // Version, auteurs, et QR code de la page GitHub
+  void aPropos() {
+    ecran(nullptr);
+    texte(T("retour", "back"), 3, 14);
+    centre("Multicadrans " VERSION_MC, 36);
+    const int P = 4, M = 8, C = QR_COTE * P + 2 * M, X = 100 - C / 2, Y = 44;
+    display.fillRect(X, Y, C, C, GxEPD_WHITE);  // toujours noir sur blanc, pour être lu
+    for (int y = 0; y < QR_COTE; y++)
+      for (int x = 0; x < QR_COTE; x++)
+        if ((QR_PROJET[y] >> x) & 1) display.fillRect(X + M + x * P, Y + M + y * P, P, P, GxEPD_BLACK);
+    centre("lexibook + Claude", 194);
+    display.display(false);
+  }
+
   void infos() {
     char t[32];
     ecran(T("Infos", "About"));
@@ -661,7 +1435,12 @@ class Montre : public Watchy {
     centre(t, 80);
     snprintf(t, sizeof t, T("%lu pas", "%lu steps"), (unsigned long)sensor.getCounter());
     centre(t, 105);
-    centre("Version 2.0", 140);
+    tmElements_t h;
+    breakTime((time_t)releves[0].quand, h);
+    snprintf(t, sizeof t, T("Météo %02d/%02d %02d:%02d", "Weather %02d/%02d %02d:%02d"), h.Day, h.Month, h.Hour, h.Minute);
+    centre(releves[0].quand ? t : T("Météo : jamais", "Weather: never"), 130);
+    centre("Version " VERSION_MC, 160);
+    etiquettes(T("retour", "back"), "", T("à propos", "credits"), "");
     display.display(false);
   }
 
@@ -684,6 +1463,109 @@ class Montre : public Watchy {
       if (c == 't') tic();
       if (c == 'c') { cadran = Serial.parseInt(); afficherCadran(false); }
       if (c == 'i') { sombres ^= 1u << cadran; afficherCadran(false); }
+      if (c == 'V') {  // villes fictives, pour les essais sans Wi-Fi
+        memset(villes, 0, sizeof villes);
+        memset(releves, 0, sizeof releves);
+        const char *nv[] = {"Paris", "Lyon", "New York", "Tokyo", "Saint-Jean-d'Angély"};
+        const int32_t ev[] = {3600, 3600, -18000, 32400, 3600};
+        for (int i = 0; i < 5; i++) {
+          strlcpy(villes[i].nom, nv[i], sizeof villes[i].nom);
+          villes[i].situee = villes[i].fuseau = true;
+          villes[i].ecart = ev[i];
+          releves[i] = {secondes(), (int8_t)(i * 9 - 12), {7, 12, -3}, {-1, 5, -12}, (uint8_t)(i * 20), 23, {3, 61, 71}, {0, 35, 100}};
+          for (int k = 0; k < NB_HEURES; k++) { releves[i].hTemp[k] = k; releves[i].hCode[k] = k % 4; }
+        }
+      }
+      if (c == 'O') { int h = Serial.parseInt(); for (Releve &r : releves) if (r.quand) r.quand -= h * 3600LL; meteoEssai = cadranEssai = secondes(); }  // vieillit les relevés
+      if (c == 'M') { RTC.read(currentTime); meteoHeure = currentTime.Hour * 60 + currentTime.Minute; meteoAuto = true; meteoEssai = 0; memset(releves, 0, sizeof releves); meteoDuMatin(); Serial.printf("ETAT wifi=%d releve=%d temp=%d\n", WIFI_CONFIGURED, releves[0].quand != 0, releves[0].temp); }
+      if (c == 'K') menuCaches = Serial.parseInt() & 0xFE;  // masque des outils (bit 1 = chronomètre...)
+      if (c == 'X') { chargerVilles(); memset(releves, 0, sizeof releves); }
+      if (c == 'S') {  // diagnostic Wi-Fi, sans afficher de nom
+        WiFi.mode(WIFI_STA);
+        WiFi.onEvent([](arduino_event_id_t, arduino_event_info_t i) { Serial.printf("COUPE raison=%d\n", i.wifi_sta_disconnected.reason); },
+                     ARDUINO_EVENT_WIFI_STA_DISCONNECTED);
+        wifi_config_t k = {};
+        esp_wifi_get_config(WIFI_IF_STA, &k);
+        Serial.printf("cle=%d caracteres\n", (int)strnlen((char *)k.sta.password, 64));
+        int n = WiFi.scanNetworks();
+        for (int i = 0; i < n; i++) Serial.printf("%s %d dBm canal %d secu %d\n", WiFi.SSID(i) == (const char *)k.sta.ssid ? "** LE RESEAU" : "   autre", (int)WiFi.RSSI(i), (int)WiFi.channel(i), (int)WiFi.encryptionType(i));
+        uint32_t t0 = millis();
+        bool ok = connectWiFi();
+        Serial.printf("ETAT wifi=%d en %d ms, rssi=%d\n", ok, (int)(millis() - t0), (int)WiFi.RSSI());
+        for (int e = 0; e < 3 && !ok; e++) {
+          WiFi.mode(WIFI_OFF);
+          delay(300);
+          WiFi.mode(WIFI_STA);
+          int d = esp_wifi_disable_pmf_config(WIFI_IF_STA);
+          t0 = millis();
+          ok = connectWiFi();
+          Serial.printf("sans PMF (%d) : wifi=%d en %d ms, rssi=%d\n", d, ok, (int)(millis() - t0), (int)WiFi.RSSI());
+        }
+        WiFi.mode(WIFI_OFF);
+      }
+      if (c == 'W') { Serial.printf("ETAT reseau=%d\n", reseauEnregistre().length()); }
+      if (c == 'g') menuClair = !menuClair;
+      if (c == 'J') {  // faux journal : les n derniers jours
+        int n = Serial.parseInt();
+        int32_t auj = secondes() / 86400;
+        Jour vrai = jour;
+        for (int i = n; i > 0; i--) {
+          memset(&jour, 0, sizeof jour);
+          jour.j = auj - i;
+          jour.compteur = 3000 + i * 1717 % 9000;
+          jour.suivi = true;
+          for (int k = 0; k < NB_MODES; k++) jour.ms[k] = 1000 * (k == 0 ? 1200 : i * 13 % 90 * k);
+          for (int k = 0; k < 24; k++) jour.mv[k] = 3900 + i * 24 - k;
+          suivreJour((jour.j + 1) * 86400LL, jour.compteur + 5);
+        }
+        jour = vrai;
+        Serial.printf("ETAT libre=%u sur %u\n", (unsigned)(LittleFS.totalBytes() - LittleFS.usedBytes()), (unsigned)LittleFS.totalBytes());
+      }
+      if (c == 'N') {  // termine la fausse nuit de « n », puis remet la liste des vraies nuits
+        Nuit v[7];
+        int nb = lireNuits(v);
+        finirNuit();
+        Serial.printf("ETAT nuits %d -> %d\n", nb, lireNuits(v));
+        Preferences p;
+        p.begin("sommeil", false);
+        if (nb) p.putBytes("nuits", v + 1, nb * sizeof(Nuit));
+        else p.remove("nuits");
+        p.end();
+      }
+      if (c == 'E') { effacerJournal(); memset(&jour, 0, sizeof jour); suivreJour(secondes(), sensor.getCounter()); }
+      if (c == 'L') {  // le journal tel que la page le reçoit
+        uint32_t t0 = millis();
+        bool ok = disque();
+        Serial.printf("DISQUE %d en %lu ms\n", ok, (unsigned long)(millis() - t0));
+        String noms[6];
+        int n = listerMois(noms, 6);
+        for (int i = 0; i < n; i++) {
+          File f = LittleFS.open(noms[i]);
+          Serial.printf("%s %u octets\n", noms[i].c_str(), (unsigned)f.size());
+          while (f.available()) Serial.write(f.read());
+        }
+        basculer(modeCourant);
+        Serial.print(ligneCsv(jour, true));
+        Serial.printf("ETAT actif=%d pris=%d plein=%d\n", journalActif, (int)journalPris, journalPlein);
+      }
+      if (c == 'A') { journalActif = Serial.parseInt(); jour.suivi |= journalActif; sauverReglagesJournal(); }
+      if (c == 'P') portail();
+      if (c == 'Y') { surReseau = true; Serial.printf("ETAT r=%d\n", portail()); surReseau = false; }
+      if (c == 'v') {  // le capteur retient-il les mouvements ?
+        Serial.printf("ETAT init=%d\n", surveillerMouvements(true));
+        for (int i = 0; i < 10; i++) { delay(1000); Accel a; sensor.getAccel(a); Serial.printf("%d (%d %d %d) ", aBouge(), a.x, a.y, a.z); }
+        surveillerMouvements(nuitActive);
+        Serial.println();
+      }
+      if (c == 'n') {  // fausse nuit de 7 h 50, commencée à 23:05
+        memset(nuitBits, 0, sizeof nuitBits);
+        nuitNb = 470;
+        nuitDebut = secondes() / 86400 * 86400 - 55 * 60;
+        for (int i = 0; i < nuitNb; i++)
+          if (i < 18 || i > 455 || (i > 200 && i < 212) || i % 37 == 0 || (i > 330 && i < 337)) nuitBits[i / 8] |= 1 << (i % 8);
+        Bilan b = calculerBilan();
+        Serial.printf("ETAT debut=%d fin=%d dormi=%d reveils=%d agite=%d note=%d portee=%d\n", b.debut, b.fin, b.dormi, b.reveils, b.agite, b.note, b.portee);
+      }
       if (c == 'a') { revMode = Serial.parseInt(); revH = Serial.parseInt(); revM = Serial.parseInt(); derniereVerif = secondes(); }
       if (c == 'T') {
         time_t s = strtoul(Serial.readStringUntil('\n').c_str(), 0, 10);
