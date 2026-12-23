@@ -1,11 +1,16 @@
 // Heure d'été.
 #pragma once
 
+// Langue des menus : choisie sur la montre (guide de démarrage, ou Réglages > Langue)
+// et gardée en mémoire. MENUS_EN_ANGLAIS ne choisit plus que la langue de départ.
+// Les tableaux de textes sont remplis au réveil : après un changement de langue,
+// la montre redémarre aussitôt pour qu'ils suivent (voir redemarrerVite()).
 #ifdef MENUS_EN_ANGLAIS
-#define T(fr, en) en
+RTC_DATA_ATTR bool anglais = true;
 #else
-#define T(fr, en) fr
+RTC_DATA_ATTR bool anglais = false;
 #endif
+#define T(fr, en) (anglais ? (en) : (fr))
 
 int dernierDimanche(int annee, int mois) {  // mars et octobre : 31 jours
   tmElements_t t = {};

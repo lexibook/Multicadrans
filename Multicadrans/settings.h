@@ -1,7 +1,7 @@
 #ifndef SETTINGS_H
 #define SETTINGS_H
 
-//#define MENUS_EN_ANGLAIS  // uncomment for English menus
+//#define MENUS_EN_ANGLAIS  // langue de départ ; ensuite au choix sur la montre / starting language, then chosen on the watch
 #define HEURE_ETE_EUROPE      // heure d'été européenne / European DST (remove outside Europe)
 
 //Weather Settings

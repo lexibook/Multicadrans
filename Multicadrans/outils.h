@@ -61,6 +61,10 @@ RTC_DATA_ATTR int64_t chrCumul = 0;
 RTC_DATA_ATTR int64_t chrTours[4];
 RTC_DATA_ATTR int chrNbTours = 0;
 RTC_DATA_ATTR int tachDist = 2;
+RTC_DATA_ATTR bool vibreHeure = true;     // top horaire : une vibration à chaque heure pile
+RTC_DATA_ATTR uint8_t guideEtape = 0;     // guide de démarrage en cours (étape), 0 = aucun
+RTC_DATA_ATTR bool guideNeuf = false;     // guide lancé par le mode découverte (et non depuis Réglages)
+bool montreNeuve = false;                 // mémoire vide : remise à zéro, ou toute première installation
 // Le menu. Les outils (1 à 7) peuvent être masqués depuis la page « Setup » ;
 // Cadrans et Réglages restent toujours là.
 const int NB_MENU = 9;
@@ -99,6 +103,8 @@ void sauver() {
   p.putBool("metAuto", meteoAuto);
   p.putUShort("caches", menuCaches);
   p.putShort("metHeure", meteoHeure);
+  p.putBool("vibHeure", vibreHeure);
+  p.putBool("anglais", anglais);
   p.end();
 }
 void charger(uint32_t sombresDefaut) {
@@ -120,6 +126,12 @@ void charger(uint32_t sombresDefaut) {
   meteoAuto = p.getBool("metAuto", true);
   menuCaches = p.getUShort("caches", 0) & 0xFE;  // jamais Cadrans ni Réglages
   meteoHeure = constrain(p.getShort("metHeure", 7 * 60), 0, 1439);
+  vibreHeure = p.getBool("vibHeure", settings.vibrateOClock);
+  anglais = p.getBool("anglais", anglais);
+  // « pret » = guide fait. Une montre déjà réglée avec une version d'avant n'a pas
+  // la clé mais a des réglages : elle ne repasse pas par le mode découverte.
+  montreNeuve = !p.isKey("pret") && !p.isKey("cadran");
+  if (!montreNeuve && !p.isKey("pret")) p.putBool("pret", true);
   p.end();
   chargerVilles();
   chargerJournal();

@@ -8,14 +8,15 @@ Douze cadrans et des outils dans un seul programme pour les montres e-paper **Wa
 
 | Version | Contenu | Téléchargement |
 |---|---|---|
+| **2.2, version de test** (décembre 2026) | guide de mise en route, langue au choix sur la montre, notice dans la montre, top horaire réglable, remise à zéro | [Multicadrans 2.2 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.2.zip) · [voir](https://github.com/lexibook/Multicadrans/tree/v2.2) |
 | **2.1, version de test** (décembre 2026) | 12 cadrans, outils, sommeil, météo, heures du monde, objectif de pas, journal | [Multicadrans 2.1 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.1.zip) · [voir](https://github.com/lexibook/Multicadrans/tree/v2.1) |
 | **2.0, stable** (décembre 2026) | 12 cadrans, chronomètre, minuteur, réveil, tachymètre | [Multicadrans 2.0 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.0.zip) · [voir](https://github.com/lexibook/Multicadrans/tree/v2.0) |
 
-Chaque version est complète et indépendante, avec son mode d'emploi. Cette page décrit la 2.1. L'historique est dans [CHANGELOG.md](CHANGELOG.md), et les programmes prêts à installer sont dans les [Releases](https://github.com/lexibook/Multicadrans/releases).
+Chaque version est complète et indépendante, avec son mode d'emploi. Cette page décrit la 2.2. L'historique est dans [CHANGELOG.md](CHANGELOG.md), et les programmes prêts à installer sont dans les [Releases](https://github.com/lexibook/Multicadrans/releases).
 
 ![Les cadrans](images/cadrans.png)
 ![Les outils](images/outils.png)
-![Nouveautés de la version 2.1](images/nouveautes-2.1.png)
+![Nouveautés de la version 2.2](images/nouveautes-2.2.png)
 ![La page de réglage sur le téléphone, avec des données d'exemple](images/page-telephone.png)
 
 - **Cadrans** : Orbital, 7 segments, Chronometer, Bahn, Re-Dub, BTTF, Analog, Hobbit Time, BCD, Line, S2 Analog, Train. Chacun en version claire ou sombre.
@@ -25,8 +26,22 @@ Chaque version est complète et indépendante, avec son mode d'emploi. Cette pag
 - **Heures du monde** et mode voyage, objectif de pas, rappel pour bouger après une heure sans marcher.
 - Le chronomètre, le minuteur et le réveil continuent montre endormie.
 - Appui long d'une seconde pour les raccourcis : rien ne se lance par accident.
+- **Première mise en route** guidée, en français ou en anglais : la langue se choisit sur la montre.
 
-Le mode d'emploi illustré est dans [Mode-emploi.pdf](Mode-emploi.pdf).
+Le mode d'emploi illustré est dans [Mode-emploi.pdf](Mode-emploi.pdf). Sur la montre, Réglages → Notice affiche un QR code vers celui de la version installée.
+
+## Nouveautés de la version 2.2
+
+- Guide de première mise en route : langue, boutons, heure (par Wi-Fi, à la main ou telle quelle), top horaire, objectif de pas, rappel pour bouger, choix du cadran. À revoir dans Réglages → Guide démarrage.
+- Mode découverte : neuve ou après une remise à zéro, la montre montre une image d'accueil et reste endormie jusqu'au premier appui.
+- Langue choisie sur la montre, français ou anglais (Réglages → Langue).
+- Top horaire réglable : la vibration à chaque heure pile se coupe dans Réglages → Top horaire.
+- Remise à zéro (Réglages, garder Menu appuyé 3 secondes) : tout est effacé, pour donner ou revendre la montre.
+- Notice dans la montre (Réglages → Notice) et lien sur la page du téléphone.
+- Choix du cadran plus clair : le rôle des boutons clignote dans les coins, le cadran se voit en entier, seul Menu valide.
+- Écrans d'explication plus lisibles : une consigne par paragraphe, ponctuation, noms des boutons en blanc sur noir.
+
+**Version de test :** essayée sur une Watchy 1.0. La mise à jour depuis la 2.1 garde les réglages et ne relance pas le guide.
 
 ## Nouveautés de la version 2.1
 
@@ -61,16 +76,16 @@ python -m esptool --port COM5 read-flash 0 ALL sauvegarde.bin
 
 Dans les [Releases](https://github.com/lexibook/Multicadrans/releases), prenez le fichier de votre modèle. Il faut [esptool](https://docs.espressif.com/projects/esptool/) et le bon port à la place de `COM5`.
 
-- **Première installation** (efface les réglages de la montre) : `python -m esptool --port COM5 write-flash 0x0 multicadrans-2.1-watchy-1.0-complet.bin`
-- **Mise à jour, ou retour à une ancienne version** (garde le Wi-Fi et le journal) : `python -m esptool --port COM5 write-flash 0x10000 multicadrans-2.1-watchy-1.0-mise-a-jour.bin`
+- **Première installation** (efface les réglages de la montre, puis démarre sur l'image d'accueil et le guide) : `python -m esptool --port COM5 write-flash 0x0 multicadrans-2.2-watchy-1.0-complet.bin`
+- **Mise à jour, ou retour à une ancienne version** (garde le Wi-Fi et le journal) : `python -m esptool --port COM5 write-flash 0x10000 multicadrans-2.2-watchy-1.0-mise-a-jour.bin`
 
-Ces programmes ont les menus en français et Paris comme ville de départ. Pour l'anglais ou un autre lieu, compilez comme ci-dessous.
+La langue, français ou anglais, se choisit sur la montre au premier démarrage, ou plus tard dans Réglages → Langue. Paris est la ville de départ ; pour un autre lieu, compilez comme ci-dessous.
 
 ## Installation (Arduino IDE)
 
 1. Installer les cartes **esp32** d'Espressif (testé avec la 3.3.0).
 2. Installer par le gestionnaire de bibliothèques : **Watchy** (testé avec la 1.4.15, accepter ses dépendances) et **sunset**.
-3. Ouvrir `Multicadrans/Multicadrans.ino` et adapter `settings.h` : latitude, longitude, ville de départ, fuseau horaire, langue des menus. Les villes de la météo se choisissent ensuite sur la montre : Réglages → Wi-Fi → changer, puis *Villes et menu* sur la page du téléphone.
+3. Ouvrir `Multicadrans/Multicadrans.ino` et adapter `settings.h` : latitude, longitude, ville de départ, fuseau horaire, langue de départ. Les villes de la météo se choisissent ensuite sur la montre : Réglages → Wi-Fi → changer, puis *Villes et menu* sur la page du téléphone.
 4. Choisir la carte :
    - Watchy 1.0, 1.5, 2.0 : carte **Watchy**, la bonne *Board Revision*, partition **Huge APP**.
    - Watchy 3 : carte **ESP32S3 Dev Module**, *Flash Size* 8MB, partition **8M with spiffs**.
@@ -114,7 +129,9 @@ MIT, sauf le cadran Line (CC BY-SA 4.0). Merci aux auteurs d'origine : voir [CRE
 
 Twelve watch faces and a set of tools in a single firmware for **Watchy** e-paper watches. Every face has a light and a dark version. Tools: stopwatch with laps, countdown timer, vibrating alarm (icon on every face, snooze) and tachymeter. Stopwatch, timer and alarm keep running during deep sleep.
 
-**Download:** [Multicadrans 2.1 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.1.zip) (test version) or [Multicadrans 2.0 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.0.zip) (stable: faces, stopwatch, timer, alarm and tachymeter only). Each version is complete and independent.
+**Download:** [Multicadrans 2.2 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.2.zip) (test version), [Multicadrans 2.1 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.1.zip) (test version) or [Multicadrans 2.0 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.0.zip) (stable: faces, stopwatch, timer, alarm and tachymeter only). Each version is complete and independent.
+
+**New in 2.2:** first-start guide (language, buttons, time by Wi-Fi or by hand, hourly buzz, step goal, move reminder, face), discovery screen on a new or reset watch, language chosen on the watch (Settings → Language), hourly buzz can be turned off, factory reset (Settings → Factory reset, hold Menu 3 s), QR code to the user manual of the installed version (Settings → Manual; the manual is in French), face picker with blinking button labels and manual confirmation, easier-to-read help screens. Tried on a Watchy 1.0.
 
 **New in 2.1:** sleep tracking (estimated from wrist movement, not a medical device), weather for 5 cities with a 3-day forecast (Open-Meteo, no key needed; fetched every day before the time you choose, then readable offline for 48 hours), world time with travel mode, tools you can hide from the menu (from your phone), daily step goal, move reminder, 30 or 10 s timer steps, light or dark menus, redesigned phone settings page with 188 major cities you can search by name or UTC offset, steps and sleep of the last 7 days on that page, optional usage log (time per mode, hourly battery voltage) downloadable as CSV, about screen with a QR code to this page. Only briefly tried on a Watchy 1.0: a full night and battery life are still to be checked, and 2.0 remains available if you prefer something simpler. Feedback is welcome in the [Issues](https://github.com/lexibook/Multicadrans/issues).
 
@@ -122,9 +139,9 @@ Twelve watch faces and a set of tools in a single firmware for **Watchy** e-pape
 
 **Compatibility:** compiles for Watchy 1.0, 1.5, 2.0 and 3, but has only been tested on a real **Watchy 1.0**. Feedback is welcome. Back up your current firmware first: `python -m esptool --port COM5 read-flash 0 ALL backup.bin`
 
-**Install without compiling** (French menus): pick your model in the [Releases](https://github.com/lexibook/Multicadrans/releases). First install, erases settings: `write-flash 0x0 …-complet.bin`. Update or rollback, keeps settings and log: `write-flash 0x10000 …-mise-a-jour.bin`.
+**Install without compiling** (French or English, chosen on the watch): pick your model in the [Releases](https://github.com/lexibook/Multicadrans/releases). First install, erases settings: `write-flash 0x0 …-complet.bin`. Update or rollback, keeps settings and log: `write-flash 0x10000 …-mise-a-jour.bin`.
 
-**Install from source:** Espressif **esp32** boards (3.3.0), libraries **Watchy** (1.4.15) and **sunset**. Open `Multicadrans/Multicadrans.ino`, edit `settings.h` (location, first city, time zone; uncomment `MENUS_EN_ANGLAIS` for English menus). Weather cities are then set from your phone: Settings → Wi-Fi → change, then *Cities and menu* on the phone page. Board: **Watchy** with the right revision and the **Huge APP** partition, or for Watchy 3 **ESP32S3 Dev Module**, 8MB flash, **8M with spiffs**. `build_opt.h` fixes the `GPIO_SEL_xx was not declared` error with esp32 core 3.x.
+**Install from source:** Espressif **esp32** boards (3.3.0), libraries **Watchy** (1.4.15) and **sunset**. Open `Multicadrans/Multicadrans.ino`, edit `settings.h` (location, first city, time zone; uncomment `MENUS_EN_ANGLAIS` to start in English; the language can then be changed on the watch). Weather cities are then set from your phone: Settings → Wi-Fi → change, then *Cities and menu* on the phone page. Board: **Watchy** with the right revision and the **Huge APP** partition, or for Watchy 3 **ESP32S3 Dev Module**, 8MB flash, **8M with spiffs**. `build_opt.h` fixes the `GPIO_SEL_xx was not declared` error with esp32 core 3.x.
 
 **Usage log:** off by default (Settings → Usage log). On the phone page, *Steps, sleep and log* shows the charts and lets you download `multicadrans.csv`, one row per day. Everything stays between the watch and the phone. Times are measured; the battery share per mode is only an estimate, since the watch cannot measure current. The file holds personal data (steps, sleep), so think before posting it publicly.
 

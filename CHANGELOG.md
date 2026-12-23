@@ -2,6 +2,29 @@
 
 Les programmes prêts à installer sont dans les [Releases](https://github.com/lexibook/Multicadrans/releases).
 
+## 2.2 (version de test, 23 décembre 2026)
+
+**Nouveautés**
+- Guide de première mise en route : langue, boutons, heure (par Wi-Fi, à la main ou telle quelle), top horaire, objectif de pas, rappel pour bouger, choix du cadran. À revoir dans Réglages → Guide démarrage.
+- Mode découverte : neuve ou après une remise à zéro, la montre montre une image d'accueil et reste endormie jusqu'au premier appui.
+- Langue choisie sur la montre, français ou anglais (Réglages → Langue). Le même programme sert pour les deux langues.
+- Top horaire réglable : la vibration à chaque heure pile se coupe dans Réglages → Top horaire.
+- Remise à zéro (Réglages, garder Menu appuyé 3 secondes) : efface réglages, Wi-Fi, villes, journal, pas et nuits.
+- Notice dans la montre : Réglages → Notice affiche un QR code vers le mode d'emploi de la version installée. Le même lien est en bas de la page du téléphone.
+
+**Améliorations**
+- Choix du cadran : le rôle des boutons s'affiche dans les coins en clignotant, pour laisser voir le cadran en entier. Seul Menu valide ; sans validation, l'ancien cadran revient au bout d'une minute.
+- Écrans d'explication plus lisibles : une consigne par paragraphe, ponctuation, noms des boutons en blanc sur noir.
+- Majuscules accentuées (À, É, È) et cédille sur la montre.
+- La recherche de ville sur la page du téléphone répond dans la langue de la montre.
+
+**À savoir**
+- Passer de la 2.1 à la 2.2 avec le fichier de mise à jour garde les réglages et ne lance pas le guide (il reste dans Réglages). Les menus restent en français ; l'anglais se choisit dans Réglages → Langue.
+- Avec le fichier complet, la montre démarre sur l'image d'accueil : un appui lance le guide.
+- Essayée sur une vraie Watchy 1.0 seulement.
+
+*English: first-start guide (language, buttons, time by Wi-Fi or by hand, hourly chime, step goal, move reminder, face), discovery screen on a new or reset watch, language chosen on the watch, hourly chime can be turned off, factory reset, QR code to the user manual of the installed version. Face picker with blinking button labels and manual confirmation, easier-to-read help screens. Test version, tried on a real Watchy 1.0 only.*
+
 ## 2.1 (version de test, 17 décembre 2026)
 
 **Nouveautés**

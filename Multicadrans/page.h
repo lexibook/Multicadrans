@@ -4,6 +4,7 @@
 #include "villes.h"
 
 #define PROJET_MC "github.com/lexibook/Multicadrans"
+#include "a_qr_notice.h"  // NOTICE_MC : la notice de cette version
 
 const char PAGE_STYLE[] PROGMEM = R"HTML(<style>
 :root{color-scheme:light;--encre:#161616;--papier:#f3f1ea;--fond:#fff;--trait:#b9b5a8;--vif:#b23f1c}
@@ -48,7 +49,7 @@ ol{margin:8px 0;padding-left:24px;text-align:left}li{margin:6px 0}
 .bouton:hover{color:var(--papier)}
 .aide{margin:6px 0 0;font-size:14px}
 footer{margin-top:32px;padding-top:12px;border-top:1px solid var(--trait);font-size:14px}
-footer b{display:block}footer span{display:block;overflow-wrap:anywhere}
+footer b{display:block}footer span,footer a{display:block;overflow-wrap:anywhere}footer a{margin-top:6px}
 </style>)HTML";
 
 const char PAGE_SCRIPT[] PROGMEM = R"HTML(
@@ -97,6 +98,7 @@ if(i==1){var av=el("p","aide",t("Entre parenthèses : l'écart avec l'heure univ
 if(b)b.htmlFor=s.id;if(c.value&&!vu)s.value="?";z.hidden=s.value!="?";c.setAttribute("aria-label",t("Autre ville","Other city"));
 s.onchange=function(){z.hidden=s.value!="?";c.value=s.value=="?"?"":s.value;if(!z.hidden)c.focus()}}
 var f=el("footer");f.appendChild(el("b",0,"Multicadrans "+VER));f.appendChild(el("span",0,"lexibook + Claude"));
+var n=el("a",0,t("Mode d'emploi "+VER,"User manual "+VER+" (French)"));n.href="https://"+NOTICE;n.target="_blank";f.appendChild(n);
 var a=el("a",0,GIT);a.href="https://"+GIT;f.appendChild(a);w.appendChild(f)});
 </script>)HTML";
 
@@ -155,7 +157,7 @@ String pageTete() {
   r.reserve(sizeof PAGE_STYLE + sizeof PAGE_SCRIPT + NB_GRANDES * 30);
   r += FPSTR(PAGE_STYLE);
   r += T("<script>var FR=1", "<script>var FR=0");
-  r += ",VER=\"" VERSION_MC "\",GIT=\"" PROJET_MC "\",V=[";
+  r += ",VER=\"" VERSION_MC "\",GIT=\"" PROJET_MC "\",NOTICE=\"" NOTICE_MC "\",V=[";
   for (const GrandeVille &v : GRANDES_VILLES) {
     r += "[\"";
     r += v.nom;

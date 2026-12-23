@@ -1,7 +1,12 @@
 // La montre : cadrans, menu et outils.
 #pragma once
+#include <nvs_flash.h>
+#ifdef ARDUINO_ESP32S3_DEV
+#include <driver/rtc_io.h>
+#endif
 #include "outils.h"
 #include "page.h"
+#include "a_accueil.h"
 
 class Montre : public Watchy {
   using Watchy::Watchy;
@@ -46,6 +51,7 @@ class Montre : public Watchy {
       for (int i = 0; i < NB; i++)
         if (CADRANS[i].sombreAuDepart) d |= 1u << i;
       charger(d);
+      if (montreNeuve) decouverte();  // image d'accueil, puis sommeil jusqu'au premier appui (ne revient pas)
       init();  // démarrage complet, puis sommeil (ne revient pas)
     }
 #ifdef ARDUINO_ESP32S3_DEV
@@ -62,6 +68,7 @@ class Montre : public Watchy {
       dernierFront[b] = millis();
       attachInterruptArg(BROCHE[b], surBouton, (void *)b, CHANGE);
     }
+    if (guideEtape) guide();  // guide de démarrage en cours (ne revient pas)
     if (cause == ESP_SLEEP_WAKEUP_EXT1) {
       if (!echeances()) appui(touches);
       dormir();
@@ -92,7 +99,7 @@ class Montre : public Watchy {
     chaqueMinute();
     if (echeances()) return;
     afficherCadran(true);
-    if (settings.vibrateOClock && !nuitActive && currentTime.Minute == 0) vibMotor(75, 4);
+    if (vibreHeure && !nuitActive && currentTime.Minute == 0) vibMotor(75, 4);  // top horaire
     meteoDuMatin();
   }
 
@@ -278,7 +285,7 @@ class Montre : public Watchy {
           centre(h, 115);
         } else {
           centre(T("Au coucher :", "At bedtime:"), 90);
-          centre(T("bouton départ", "press start"), 115);
+          ligneB(T("[Menu] : départ.", "[Menu]: start."), 115);
         }
       }
       if (vue) etiquettes(T("retour", "back"), "menu", "", "");
@@ -505,8 +512,15 @@ class Montre : public Watchy {
       }
       uint8_t k = *++s;
       if (!k) break;
-      if (k != 0xA9 && k != 0xA8 && k != 0xA0 && k != 0xB9 && k != 0xA2 && k != 0xAA && k != 0xAE && k != 0xB4 && k != 0xBB) continue;
       int cx = x + col * 11 + 5, cy = y - 12;
+      if (k == 0xA7 || k == 0x87) {  // ç Ç : la cédille sous la ligne
+        display.drawPixel(cx, y + 1, coul);
+        display.drawPixel(cx + 1, y + 2, coul);
+        display.drawLine(cx - 1, y + 3, cx, y + 3, coul);
+        continue;
+      }
+      if (k == 0x80 || k == 0x88 || k == 0x89) { k += 0x20; cy = y - 15; }  // À È É : accent plus haut
+      if (k != 0xA9 && k != 0xA8 && k != 0xA0 && k != 0xB9 && k != 0xA2 && k != 0xAA && k != 0xAE && k != 0xB4 && k != 0xBB) continue;
       for (int i = 0; i < 2; i++) {
         if (k == 0xA9) display.drawLine(cx - 1 + i, cy + 2, cx + 1 + i, cy, coul);                          // é
         else if (k == 0xA8 || k == 0xA0 || k == 0xB9) display.drawLine(cx - 1 + i, cy, cx + 1 + i, cy + 2, coul);        // è à
@@ -520,6 +534,34 @@ class Montre : public Watchy {
   int largeur(const char *s) { return sansAccent(s).length() * 11; }
   void centre(const char *s, int y, uint16_t coul = ENCRE) { texte(s, 100 - largeur(s) / 2, y, coul); }
   void droite(const char *s, int y, uint16_t coul = ENCRE, int bord = 197) { texte(s, bord - largeur(s), y, coul); }
+  // Une ligne d'explication : ce qui est entre crochets ([Menu]) est un nom de bouton,
+  // écrit en négatif dans un pavé. x < 0 : ligne centrée.
+  void ligneB(const char *s, int y, int x = -1) {
+    char seg[40];
+    if (x < 0) {
+      int n = 0;
+      for (const char *p = s; *p && n < (int)sizeof seg - 1; p++)
+        if (*p != '[' && *p != ']') seg[n++] = *p;
+      seg[n] = 0;
+      x = 100 - largeur(seg) / 2;
+    }
+    while (*s) {
+      bool pave = *s == '[';
+      if (pave) s++;
+      int n = 0;
+      while (*s && *s != (pave ? ']' : '[') && n < (int)sizeof seg - 1) seg[n++] = *s++;
+      seg[n] = 0;
+      if (pave && *s == ']') s++;
+      int w = largeur(seg);
+      if (pave) {
+        display.fillRect(x - 3, y - 12, w + 5, 16, ENCRE);
+        texte(seg, x, y, FOND);
+      } else {
+        texte(seg, x, y, ENCRE);
+      }
+      x += w;
+    }
+  }
 
   void ecran(const char *titre) {
     compter(N_ECRANS);
@@ -622,22 +664,64 @@ class Montre : public Watchy {
 
   // Les écrans renvoient vrai pour revenir au menu, faux pour revenir à l'heure.
 
-  bool choisirCadran() {
-    bool r = false;
+  // Choix du cadran : haut / bas changent de cadran, retour passe en clair ou sombre,
+  // menu valide. Les boutons sont notés dans les coins, en clignotant (1,5 s affichés,
+  // 1,5 s cachés) pour laisser voir le cadran en entier. Seul menu valide : sans appui,
+  // le menu Cadrans rend l'ancien cadran au bout d'une minute ; le guide attend.
+  bool choisirCadran(bool dansGuide = false) {
+    const int avantC = cadran;
+    const uint32_t avantS = sombres;
+    bool marques = true, complet = true;
+    uint32_t dernier = millis();
     while (true) {
-      afficherCadran(false);
-      Evt e = lire(60000);
-      if (e.b == RIEN || e.b == SORTIE) break;
+      RTC.read(currentTime);
+      display.setFullWindow();
+      drawWatchFace();
+      if (marques) marquesChoix();
+      display.display(!complet);
+      complet = false;
+      Evt e = lire(1500);
+      if (e.b == SORTIE && !dansGuide) break;  // une sonnerie : retour à l'heure, sans changement
+      if (e.b == SORTIE) { complet = marques = true; dernier = millis(); continue; }
+      if (e.b == RIEN) {
+        if (millis() - dernier < (dansGuide ? 180000u : 60000u)) { marques = !marques; continue; }
+        cadran = avantC;
+        sombres = avantS;
+        if (dansGuide) abandonGuide();  // ne revient pas
+        break;
+      }
+      dernier = millis();
+      bool change = false;
       while (e.b == HAUT || e.b == BAS || e.b == RETOUR) {
         if (e.b == HAUT) cadran = (cadran + NB - 1) % NB;
         if (e.b == BAS) cadran = (cadran + 1) % NB;
         if (e.b == RETOUR) sombres ^= 1u << cadran;
+        change = true;
         e = prendre();
       }
-      if (e.b == MENU) { r = true; break; }
+      if (e.b == MENU) { sauver(); return true; }
+      if (change) complet = marques = true;  // nouveau cadran : écran rafraîchi en entier, boutons affichés
     }
-    sauver();
-    return r;
+    cadran = avantC;
+    sombres = avantS;
+    return false;
+  }
+  // Les boutons du choix du cadran, blanc sur noir bordé de blanc : lisibles sur tous les cadrans
+  void marque(const char *t, int x, int y, bool aDroite = false) {
+    int w = largeur(t);
+    if (aDroite) x -= w;
+    display.fillRect(x - 4, y - 14, w + 8, 20, GxEPD_WHITE);
+    display.fillRect(x - 3, y - 13, w + 6, 18, GxEPD_BLACK);
+    texte(t, x, y, GxEPD_WHITE);
+  }
+  void marquesChoix() {
+    char n[8];
+    snprintf(n, sizeof n, "%d/%d", cadran + 1, NB);
+    marque((sombres >> cadran) & 1 ? T("clair", "light") : T("sombre", "dark"), 4, 15);
+    marque("^", 196, 15, true);
+    marque("ok", 4, 194);
+    marque("v", 196, 194, true);
+    marque(n, 100 - largeur(n) / 2, 194);
   }
 
   bool chrono() {
@@ -885,18 +969,24 @@ class Montre : public Watchy {
   bool reglages() {
     static const char *const NOMS[] = {T("Heure et date", "Time & date"), T("Heure Internet", "Internet time"), "Wi-Fi",
                                        T("Menus", "Menus"), T("Minuteur", "Timer"),
-                                       T("Objectif", "Goal"), T("Rappel bouger", "Move alert"), T("Météo prête", "Weather by"), T("Journal", "Usage log"),
-                                       T("Accéléromètre", "Accelerometer"), T("Vibreur", "Vibration"), T("Infos", "About")};
+                                       T("Objectif", "Goal"), T("Rappel bouger", "Move alert"), T("Top horaire", "Hourly buzz"),
+                                       T("Météo prête", "Weather by"), T("Journal", "Usage log"), T("Langue", "Language"),
+                                       T("Accéléromètre", "Accelerometer"), T("Vibreur", "Vibration"), T("Infos", "About"),
+                                       T("Notice", "Manual"), T("Guide démarrage", "Setup guide"), T("Remise à zéro", "Factory reset")};
+    const int NBR = sizeof NOMS / sizeof NOMS[0];
     int choix = 0;
     bool complet = true;
     while (true) {
       char obj[16], met[8];
       snprintf(met, sizeof met, "%02d:%02d", meteoHeure / 60, meteoHeure % 60);
       snprintf(obj, sizeof obj, T("%d pas", "%d"), objectif);
-      const char *infosR[12] = {nullptr, nullptr, nullptr, menuClair ? T("clair", "light") : T("sombre", "dark"),
-                               minPas == 10 ? T("pas 10 s", "10 s step") : T("pas 30 s", "30 s step"),
-                               objectif ? obj : T("coupé", "off"), rappelBouger ? T("oui", "on") : T("non", "off"), meteoAuto ? met : T("coupé", "off"), journalActif ? T("oui", "on") : T("non", "off"), nullptr, nullptr, nullptr};
-      int r = liste(NOMS, infosR, 12, choix, complet);
+      const char *oui = T("oui", "on"), *non = T("non", "off");
+      const char *infosR[NBR] = {nullptr, nullptr, nullptr, menuClair ? T("clair", "light") : T("sombre", "dark"),
+                                 minPas == 10 ? T("pas 10 s", "10 s step") : T("pas 30 s", "30 s step"),
+                                 objectif ? obj : T("coupé", "off"), rappelBouger ? oui : non, vibreHeure ? oui : non,
+                                 meteoAuto ? met : T("coupé", "off"), journalActif ? oui : non, T("français", "English"),
+                                 nullptr, nullptr, nullptr, nullptr, nullptr, nullptr};
+      int r = liste(NOMS, infosR, NBR, choix, complet);
       complet = true;
       if (r == -1) return true;
       if (r < 0) return false;
@@ -908,11 +998,21 @@ class Montre : public Watchy {
       if (r == 4) { minPas = minPas == 10 ? 30 : 10; sauver(); complet = false; }
       if (r == 5) { objectif = objectif >= 12000 ? 0 : objectif ? objectif + 2000 : 4000; sauver(); complet = false; }
       if (r == 6) { rappelBouger = !rappelBouger; bougeDepuis = 0; sauver(); complet = false; }
-      if (r == 7 && !reglerMeteo()) return false;
-      if (r == 8 && !ecranJournal()) return false;
-      if (r == 9) showAccelerometer();
-      if (r == 10) vibMotor(100, 10);
-      if (r == 11) {
+      if (r == 7) { vibreHeure = !vibreHeure; sauver(); complet = false; }
+      if (r == 8 && !reglerMeteo()) return false;
+      if (r == 9 && !ecranJournal()) return false;
+      // Langue : retour à l'heure ; les menus sont dans la nouvelle langue au prochain appui
+      // (leurs listes sont remplies au réveil de la montre)
+      if (r == 10) { anglais = !anglais; sauver(); return false; }
+      if (r == 11) showAccelerometer();
+      if (r == 12) vibMotor(100, 10);
+      if (r == 14) {
+        notice();
+        if (lire(60000).b == SORTIE) return false;
+      }
+      if (r == 15) { guideNeuf = false; guideEtape = 1; guide(); }  // ne revient pas
+      if (r == 16 && !remiseAZero()) return false;
+      if (r == 13) {
         infos();
         Evt e = lire(30000);
         if (e.b == SORTIE) return false;
@@ -932,9 +1032,8 @@ class Montre : public Watchy {
       basculer(modeCourant);  // met les temps à jour
       ecran(nullptr);
       if (!journalActif) {
-        centre(T("Journal coupé", "Log is off"), 80);
-        centre(T("Temps par mode", "Time per mode"), 112);
-        centre(T("et batterie", "and battery"), 132);
+        const char *l[] = {T("Journal coupé.", "Log is off."), "", T("Temps par mode", "Time per mode"), T("et batterie.", "and battery.")};
+        paragraphes(l, 4, 80);
       } else {
         int y = 42;
         for (int i = 0; i < NB_MODES; i++) {
@@ -1022,13 +1121,13 @@ class Montre : public Watchy {
   int portail() {
     Mode m(M_PORTAIL);
     ecran("Wi-Fi");
-    texte(T("Sur le téléphone :", "On your phone:"), 1, 68);
-    texte(T("1. Wi-Fi :", "1. Join Wi-Fi:"), 1, 92);
-    texte("   " WIFI_AP_SSID, 1, 111);
-    texte(T("2. Ouvrir la page", "2. Open the page"), 1, 135);
-    texte("   192.168.4.1", 1, 154);
-    texte(T("3. Choisir Wi-Fi,", "3. Choose Wi-Fi,"), 1, 178);
-    texte(T("   villes et menu", "   cities, menu"), 1, 196);
+    texte(T("Sur le téléphone :", "On your phone:"), 1, 64);
+    ligneB(T("[1] Wi-Fi :", "[1] Join Wi-Fi:"), 90, 4);
+    texte(WIFI_AP_SSID, 26, 107);
+    ligneB(T("[2] Aller sur", "[2] Open"), 131, 4);
+    texte("192.168.4.1", 26, 148);
+    ligneB(T("[3] Choisir box,", "[3] Choose Wi-Fi,"), 172, 4);
+    texte(T("villes et menu.", "cities, menu."), 26, 189);
     texte(T("annuler", "cancel"), 3, 14);
     display.display(false);
     WiFiManager wm;
@@ -1321,8 +1420,8 @@ class Montre : public Watchy {
     while (nb < NB_VILLES && villes[nb].nom[0]) nb++;
     if (!nb) {
       ecran(T("Météo", "Weather"));
-      centre(T("Aucune ville :", "No city: see"), 90);
-      centre(T("Réglages, Wi-Fi", "Settings, Wi-Fi"), 115);
+      const char *l[] = {T("Aucune ville.", "No city."), "", T("À choisir dans", "Choose them in"), T("Réglages > Wi-Fi.", "Settings > Wi-Fi.")};
+      paragraphes(l, 4, 86);
       display.display(false);
       return lire(15000).b == RETOUR;
     }
@@ -1381,8 +1480,9 @@ class Montre : public Watchy {
     }
   }
 
-  void heureInternet() {
+  bool heureInternet() {  // vrai si l'heure a été mise à jour
     const char *titre = T("Heure Internet", "Internet time");
+    bool ok = false;
     ecran(titre);
     centre(T("Connexion...", "Connecting..."), 100);
     display.display(false);
@@ -1400,6 +1500,7 @@ class Montre : public Watchy {
         if (d2 != d) syncNTP(d2);
         decalerTout(secondes() - avant - (millis() - t0) / 1000);
         m = T("Heure à jour", "Time updated");
+        ok = true;
       }
       WiFi.mode(WIFI_OFF);
     }
@@ -1412,6 +1513,7 @@ class Montre : public Watchy {
     display.display(true);
     vider();
     lire(5000);
+    return ok;
   }
 
   // Version, auteurs, et QR code de la page GitHub
@@ -1425,6 +1527,20 @@ class Montre : public Watchy {
       for (int x = 0; x < QR_COTE; x++)
         if ((QR_PROJET[y] >> x) & 1) display.fillRect(X + M + x * P, Y + M + y * P, P, P, GxEPD_BLACK);
     centre("lexibook + Claude", 194);
+    display.display(false);
+  }
+
+  // QR code de la notice de cette version (faire_qr.py) : chaque montre ouvre sa propre notice
+  void notice() {
+    ecran(nullptr);
+    texte(T("retour", "back"), 3, 14);
+    String titre = String(T("Notice ", "Manual ")) + VERSION_MC;
+    centre(titre.c_str(), 36);
+    const int P = 4, M = 8, C = QR_NOTICE_COTE * P + 2 * M, X = 100 - C / 2, Y = 44;
+    display.fillRect(X, Y, C, C, GxEPD_WHITE);  // toujours noir sur blanc, pour être lu
+    for (int y = 0; y < QR_NOTICE_COTE; y++)
+      for (int x = 0; x < QR_NOTICE_COTE; x++)
+        if ((QR_NOTICE[y] >> x) & 1) display.fillRect(X + M + x * P, Y + M + y * P, P, P, GxEPD_BLACK);
     display.display(false);
   }
 
@@ -1442,6 +1558,349 @@ class Montre : public Watchy {
     centre("Version " VERSION_MC, 160);
     etiquettes(T("retour", "back"), "", T("à propos", "credits"), "");
     display.display(false);
+  }
+
+  // ---------------------------------------------------------- Mode découverte, guide, remise à zéro
+  // Sommeil profond réveillé par les seuls boutons : l'horloge ne réveille plus
+  // la montre chaque minute. L'écran garde son image sans courant.
+  void dormirBoutons() {
+#ifdef ESSAI
+    boucleEssai();
+#endif
+    for (uint32_t b = MENU; b <= BAS; b++) pinMode(BROCHE[b], MODE_BOUTON);
+    uint32_t t0 = millis();
+    while (millis() - t0 < 5000 && (enfonce(MENU) || enfonce(RETOUR) || enfonce(HAUT) || enfonce(BAS))) delay(10);
+    display.hibernate();
+#ifdef ARDUINO_ESP32S3_DEV
+    esp_sleep_enable_ext1_wakeup(BTN_PIN_MASK, ESP_EXT1_WAKEUP_ANY_LOW);
+    rtc_gpio_set_direction((gpio_num_t)UP_BTN_PIN, RTC_GPIO_MODE_INPUT_ONLY);
+    rtc_gpio_pullup_en((gpio_num_t)UP_BTN_PIN);
+#else
+    const uint64_t ignore = 0b11110001000000110000100111000010;  // comme Watchy::deepSleep()
+    for (int i = 0; i < GPIO_NUM_MAX; i++)
+      if (!((ignore >> i) & 1)) pinMode(i, INPUT);
+    esp_sleep_enable_ext1_wakeup(BTN_PIN_MASK, ESP_EXT1_WAKEUP_ANY_HIGH);
+#endif
+    esp_deep_sleep_start();
+  }
+
+  // Mémoire vide (remise à zéro, ou première installation) : la vitrine de l'horloger,
+  // puis la montre dort jusqu'au premier appui, qui lance le guide.
+  void decouverte() {
+#ifdef ARDUINO_ESP32S3_DEV
+    Wire.begin(WATCHY_V3_SDA, WATCHY_V3_SCL);
+#else
+    Wire.begin(SDA, SCL);
+#endif
+    RTC.init();
+    // Comme au sortir de l'usine : l'alarme de chaque minute est coupée (sinon sa ligne
+    // reste tirée et consomme), le capteur de pas repart à zéro, en veille.
+    // Le démarrage complet, à la fin du guide, remet les deux en route.
+#ifndef ARDUINO_ESP32S3_DEV  // la Watchy 3 compte les minutes avec le minuteur interne : rien à couper
+    if (RTC.rtcType == DS3231) {
+      RTC.rtc_ds.alarmInterrupt(DS3232RTC::ALARM_2, false);
+      RTC.rtc_ds.alarm(DS3232RTC::ALARM_2);
+    } else {
+      RTC.rtc_pcf.clearAlarm();
+    }
+#endif
+    Wire.beginTransmission(BMA4_I2C_ADDR_PRIMARY);
+    Wire.write(BMA4_CMD_ADDR);
+    Wire.write(0xB6);  // remise à zéro du capteur
+    Wire.endTransmission();
+    display.epd2.initWatchy();
+    display.setFullWindow();
+    display.fillScreen(GxEPD_BLACK);
+    display.drawBitmap(0, 0, IMAGE_ACCUEIL, 200, 200, GxEPD_WHITE);
+    display.display(false);
+    guideEtape = 1;
+    guideNeuf = true;
+    dormirBoutons();
+  }
+
+  // Redémarrage éclair (50 ms de sommeil) : les listes de textes se remplissent
+  // dans la nouvelle langue ; ce qui est gardé pendant le sommeil (l'étape du guide) reste.
+  void redemarrerVite() {
+    display.hibernate();
+    esp_sleep_enable_timer_wakeup(50000);
+    esp_deep_sleep_start();
+  }
+
+  // Écrans d'explication : une consigne par paragraphe, "" les sépare (8 points d'espace).
+  // [Menu] : un nom de bouton, écrit en négatif pour sauter aux yeux. Rend la hauteur suivante.
+  int paragraphes(const char *const *l, int n, int y) {
+    for (int i = 0; i < n; i++) {
+      if (!*l[i]) { y += 8; continue; }
+      ligneB(l[i], y);
+      y += 18;
+    }
+    return y;
+  }
+  // Abandon du guide (3 minutes sans appui) : une montre neuve s'endort et reprendra à
+  // cette étape ; un guide lancé depuis Réglages revient à l'heure (le réveil doit pouvoir sonner).
+  void abandonGuide() {
+    if (guideNeuf) dormirBoutons();
+    guideEtape = 0;
+    afficherCadran(false);
+    dormir();
+  }
+  Evt attendreGuide() {
+    Evt e = lire(180000);
+    if (e.b == RIEN) abandonGuide();
+    return e;
+  }
+  // Écran d'explication : vrai = suite (menu), faux = passer (retour)
+  bool pageGuide(const char *titre, const char *const *l, int n, const char *suite = nullptr) {
+    bool complet = true;
+    while (true) {
+      ecran(titre);
+      paragraphes(l, n, 66);
+      etiquettes(T("passer", "skip"), suite ? suite : T("suite", "next"), "", "");
+      display.display(!complet);
+      complet = false;
+      Evt e = attendreGuide();
+      if (e.b == SORTIE) complet = true;  // une sonnerie a effacé l'écran
+      if (e.b == MENU) return true;
+      if (e.b == RETOUR) return false;
+    }
+  }
+  // Choix dans une courte liste (haut / bas) : rend le rang choisi, ou -1 pour passer
+  int choixGuide(const char *titre, const char *const *l, int n, const char *const *opts, int no, int choix,
+                 const char *passer = nullptr) {
+    bool complet = true;
+    while (true) {
+      ecran(titre);
+      int y = paragraphes(l, n, 66) + 12;
+      for (int i = 0; i < no; i++, y += 26) {
+        bool c = i == choix;
+        if (c) display.fillRect(10, y - 18, 180, 26, ENCRE);
+        centre(opts[i], y, c ? FOND : ENCRE);
+      }
+      etiquettes(passer ? passer : T("passer", "skip"), "ok", "^", "v");
+      display.display(!complet);
+      complet = false;
+      Evt e = attendreGuide();
+      if (e.b == SORTIE) complet = true;
+      while (e.b == HAUT || e.b == BAS) {
+        choix = (choix + (e.b == HAUT ? no - 1 : 1)) % no;
+        e = prendre();
+      }
+      if (e.b == MENU) return choix;
+      if (e.b == RETOUR) return -1;
+    }
+  }
+
+  // Guide de démarrage. Retour passe une étape. Ne revient pas : à la fin, une montre
+  // neuve redémarre pour tout mettre en route (horloge, capteur de pas, cadran).
+  void guide() {
+    Mode m(M_MENU);
+    vider();
+    while (true) {
+      switch (guideEtape) {
+        case 1: etapeLangue(); break;
+        case 2: {
+          const char *l[] = {"Multicadrans " VERSION_MC, "", T("Ce guide règle", "This guide sets"),
+                             T("la montre en", "up the watch in"), T("quelques étapes.", "a few steps.")};
+          pageGuide(T("Bienvenue !", "Welcome!"), l, 5);
+          break;
+        }
+        case 3: etapeBoutons(); break;
+        case 4: {
+          const char *l[] = {T("Sur l'heure :", "On the time:"), "", T("[Haut] : chrono.", "[Up]: stopwatch."),
+                             T("[Bas] : minuteur.", "[Down]: timer."), T("[Retour] : réveil.", "[Back]: alarm."), "",
+                             T("Appui court :", "Short press:"), T("[Menu] : le menu.", "[Menu]: the menu.")};
+          pageGuide(T("Appui long 1 s", "Hold 1 second"), l, 8);
+          break;
+        }
+        case 5: etapeHeure(); break;
+        case 6: {
+          const char *l[] = {T("Vibrer à chaque", "Buzz at every"), T("heure pile ?", "full hour?")};
+          const char *o[] = {T("Oui", "Yes"), T("Non", "No")};
+          int r = choixGuide(T("Top horaire", "Hourly buzz"), l, 2, o, 2, vibreHeure ? 0 : 1);
+          if (r >= 0) { vibreHeure = r == 0; sauver(); }
+          break;
+        }
+        case 7: etapeObjectif(); break;
+        case 8: {
+          const char *l[] = {T("Vibrer après 1 h", "Buzz after 1 h"), T("sans marcher,", "sitting still,"),
+                             T("de 9 h à 21 h.", "9 am to 9 pm.")};
+          const char *o[] = {T("Oui", "Yes"), T("Non", "No")};
+          int r = choixGuide(T("Rappel bouger", "Move alert"), l, 3, o, 2, rappelBouger ? 0 : 1);
+          if (r >= 0) { rappelBouger = r == 0; bougeDepuis = 0; sauver(); }
+          break;
+        }
+        case 9: {
+          const char *l[] = {T("Choisissez votre", "Choose your"), T("cadran.", "watch face."), "",
+                             T("Les boutons sont", "The buttons are"), T("notés dans les", "shown in the"),
+                             T("coins de l'écran.", "corners.")};
+          if (pageGuide(T("Le cadran", "Watch face"), l, 6, T("voir", "see"))) choisirCadran(true);
+          break;
+        }
+        default: finirGuide();
+      }
+      guideEtape++;
+    }
+  }
+
+  void etapeLangue() {
+    const char *o[] = {"Français", "English"};
+    int r = choixGuide("Langue/Language", nullptr, 0, o, 2, anglais ? 1 : 0, " ");
+    if (r < 0 || (r == 1) == anglais) return;
+    anglais = r == 1;
+    sauver();
+    guideEtape = 2;
+    redemarrerVite();  // les listes de textes suivent la nouvelle langue
+  }
+
+  // Le nom de chaque bouton est écrit à côté de lui
+  void etapeBoutons() {
+    bool complet = true;
+    while (true) {
+      ecran(T("Les boutons", "The buttons"));
+      const char *l[] = {T("[Menu] : ouvrir,", "[Menu]: open,"), T("valider.", "confirm."), "",
+                         T("[Retour] :", "[Back]:"), T("revenir.", "go back."), "",
+                         T("[Haut, bas] :", "[Up, down]:"), T("se déplacer.", "move, change.")};
+      paragraphes(l, 8, 66);
+      etiquettes(T("retour", "back"), "menu", T("haut", "up"), T("bas", "down"));
+      display.display(!complet);
+      complet = false;
+      Evt e = attendreGuide();
+      if (e.b == SORTIE) complet = true;
+      if (e.b == MENU) return;
+      if (e.b == RETOUR) { guideEtape++; return; }  // passe aussi les appuis longs
+    }
+  }
+
+  void etapeHeure() {
+    while (true) {
+      RTC.read(currentTime);
+      char t[24];
+      snprintf(t, sizeof t, "%02d:%02d  %02d/%02d/%04d", currentTime.Hour, currentTime.Minute, currentTime.Day,
+               currentTime.Month, tmYearToCalendar(currentTime.Year));
+      const char *l[] = {t};
+      const char *o[] = {T("Par Wi-Fi", "By Wi-Fi"), T("À la main", "By hand"), T("Elle est juste", "It is right")};
+      int r = choixGuide(T("L'heure", "Time"), l, 1, o, 3, 0);
+      if (r == 0) {
+        if (heureParWifi()) return;
+        continue;
+      }
+      if (r == 1) reglerHeure();
+      sansWifi();
+      return;
+    }
+  }
+
+  // La montre ouvre son propre Wi-Fi ; le téléphone s'y connecte pour donner la box et les villes
+  bool heureParWifi() {
+    const char *l[] = {T("La montre crée", "The watch makes"), T("son propre Wi-Fi.", "its own Wi-Fi."), "",
+                       T("Le téléphone s'y", "Join it with your"), T("connecte pour", "phone to set"),
+                       T("tout régler :", "everything up:"), T("box, villes...", "Wi-Fi, cities...")};
+    if (!pageGuide("Wi-Fi", l, 7)) return false;
+    int r = portail();
+    if (r >= 0 && reseauEnregistre().length() && heureInternet()) {
+      if (villes[0].nom[0]) majMeteo();
+      return true;
+    }
+    const char *e[] = {T("Pas de connexion.", "No connection."), "", T("Réessayez, ou", "Try again, or"),
+                       T("réglez l'heure", "set the time"), T("à la main.", "by hand.")};
+    pageGuide("Wi-Fi", e, 5);
+    return false;
+  }
+
+  // Sans Wi-Fi enregistré, la météo du matin essaierait de se connecter pour rien
+  void sansWifi() {
+    if (reseauEnregistre().length()) return;
+    meteoAuto = false;
+    sauver();
+    const char *l[] = {T("Pas de météo.", "No weather."), "", T("L'heure se règle", "Set the time"), T("à la main.", "by hand."),
+                       "", T("Wi-Fi plus tard :", "Wi-Fi later:"), T("Réglages > Wi-Fi.", "Settings > Wi-Fi.")};
+    pageGuide(T("Sans Wi-Fi", "No Wi-Fi"), l, 7);
+  }
+
+  void etapeObjectif() {
+    int v = objectif;
+    bool complet = true;
+    while (true) {
+      ecran(T("Objectif de pas", "Step goal"));
+      const char *l[] = {T("Une vibration", "A buzz when"), T("quand il est", "the goal is"), T("atteint.", "reached.")};
+      paragraphes(l, 3, 66);
+      char t[16];
+      snprintf(t, sizeof t, "%d", v);
+      if (v) chiffres(t, 160, &DSEG7_Classic_Bold_25);
+      else centre(T("coupé", "off"), 155);
+      etiquettes(T("passer", "skip"), "ok", "+", "-");
+      display.display(!complet);
+      complet = false;
+      Evt e = attendreGuide();
+      if (e.b == SORTIE) complet = true;
+      while (e.b == HAUT || e.b == BAS) {
+        if (e.b == HAUT) v = v >= 12000 ? 0 : v ? v + 2000 : 4000;
+        else v = !v ? 12000 : v <= 4000 ? 0 : v - 2000;
+        e = prendre();
+      }
+      if (e.b == MENU) { objectif = v; sauver(); return; }
+      if (e.b == RETOUR) return;
+    }
+  }
+
+  void finirGuide() {
+    const char *l[] = {T("Revoir ce guide :", "See this guide:"), T("Réglages >", "Settings >"),
+                       T("Guide démarrage.", "Setup guide."), "", T("Mode d'emploi :", "User manual:"),
+                       T("Réglages > Notice.", "Settings > Manual.")};
+    ecran(T("C'est prêt !", "All set!"));
+    paragraphes(l, 6, 72);
+    etiquettes("", "ok", "", "");
+    display.display(false);
+    vider();
+    lire(60000);
+    guideEtape = 0;
+    Preferences p;
+    p.begin("cadrans", false);
+    p.putBool("pret", true);
+    p.end();
+    sauver();
+    if (guideNeuf) {
+      guideNeuf = false;
+      esp_restart();  // démarrage complet : horloge, capteur de pas, cadran
+    }
+    afficherCadran(false);
+    dormir();
+  }
+
+  // Tout effacer : la montre redémarre en mode découverte. Menu gardé appuyé 3 s.
+  bool remiseAZero() {
+    bool complet = true;
+    while (true) {
+      ecran(T("Remise à zéro", "Factory reset"));
+      const char *l[] = {T("Tout effacer :", "Erase everything:"), T("réglages, Wi-Fi,", "settings, Wi-Fi,"),
+                         T("villes, journal,", "cities, log,"), T("pas et nuits.", "steps, nights."), "",
+                         T("Garder [Menu]", "Hold [Menu]"), T("appuyé 3 s.", "for 3 seconds.")};
+      paragraphes(l, 7, 64);
+      etiquettes(T("annuler", "cancel"), T("maintenir", "hold"), "", "");
+      display.display(!complet);
+      complet = false;
+      Evt e = lire(30000);
+      if (e.b == SORTIE || e.b == RIEN) return false;
+      if (e.b == RETOUR) return true;
+      if (e.b != MENU) continue;
+#ifndef ESSAI  // en essai, l'appui vient du port série : pas de bouton à tenir
+      uint32_t t0 = millis();
+      while (enfonce(MENU) && millis() - t0 < 3000) delay(10);
+      if (millis() - t0 < 3000) continue;  // relâché trop tôt
+#endif
+      vibMotor(100, 4);
+      ecran(T("Remise à zéro", "Factory reset"));
+      centre(T("Effacement...", "Erasing..."), 105);
+      display.display(true);
+      effacerTout();
+      esp_restart();
+    }
+  }
+  void effacerTout() {
+    WiFi.mode(WIFI_OFF);
+    if (disque()) LittleFS.format();  // journal
+    nvs_flash_erase();                // réglages, villes, nuits, réseau Wi-Fi
+    nvs_flash_init();
   }
 
 #ifdef ESSAI
@@ -1549,6 +2008,10 @@ class Montre : public Watchy {
         Serial.printf("ETAT actif=%d pris=%d plein=%d\n", journalActif, (int)journalPris, journalPlein);
       }
       if (c == 'A') { journalActif = Serial.parseInt(); jour.suivi |= journalActif; sauverReglagesJournal(); }
+      if (c == 'D') decouverte();  // l'écran du mode découverte, sans rien effacer
+      if (c == 'Q') notice();
+      if (c == 'U') choisirCadran();
+      if (c == 'G') { if (!guideEtape) guideEtape = 1; guide(); }
       if (c == 'P') portail();
       if (c == 'Y') { surReseau = true; Serial.printf("ETAT r=%d\n", portail()); surReseau = false; }
       if (c == 'v') {  // le capteur retient-il les mouvements ?

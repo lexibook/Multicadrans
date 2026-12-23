@@ -98,7 +98,7 @@ bool situer(Ville &v) {  // une ville de la liste (villes.h) est déjà située
   }
   // 75000 ou 13000 n'existent pas dans cette base, qui connaît 75001 et 13001
   if (strlen(nom) == 5 && !strcmp(nom + 2, "000") && (!strncmp(nom, "75", 2) || !strncmp(nom, "13", 2))) nom[4] = '1';
-  JSONVar j = telecharger("http://geocoding-api.open-meteo.com/v1/search?count=10&language=" T("fr", "en") "&format=json&name=" + pourUrl(nom));
+  JSONVar j = telecharger(String("http://geocoding-api.open-meteo.com/v1/search?count=10&language=") + T("fr", "en") + "&format=json&name=" + pourUrl(nom));
   if (!estObjet(j) || !j.hasOwnProperty("results")) return false;
   JSONVar liste = j["results"];
   if (liste.length() < 1) return false;
