@@ -2,7 +2,7 @@
 
 Les programmes prêts à installer sont dans les [Releases](https://github.com/lexibook/Multicadrans/releases).
 
-## 2.2 (version de test, 23 décembre 2026)
+## 2.2 (23 décembre 2026, stable depuis le 26 décembre)
 
 **Nouveautés**
 - Guide de première mise en route : langue, boutons, heure (par Wi-Fi, à la main ou telle quelle), top horaire, objectif de pas, rappel pour bouger, choix du cadran. À revoir dans Réglages → Guide démarrage.
@@ -23,7 +23,7 @@ Les programmes prêts à installer sont dans les [Releases](https://github.com/l
 - Avec le fichier complet, la montre démarre sur l'image d'accueil : un appui lance le guide.
 - Essayée sur une vraie Watchy 1.0 seulement.
 
-*English: first-start guide (language, buttons, time by Wi-Fi or by hand, hourly chime, step goal, move reminder, face), discovery screen on a new or reset watch, language chosen on the watch, hourly chime can be turned off, factory reset, QR code to the user manual of the installed version. Face picker with blinking button labels and manual confirmation, easier-to-read help screens. Test version, tried on a real Watchy 1.0 only.*
+*English: first-start guide (language, buttons, time by Wi-Fi or by hand, hourly chime, step goal, move reminder, face), discovery screen on a new or reset watch, language chosen on the watch, hourly chime can be turned off, factory reset, QR code to the user manual of the installed version. Face picker with blinking button labels and manual confirmation, easier-to-read help screens. Tried on a real Watchy 1.0 only.*
 
 ## 2.1 (version de test, 17 décembre 2026)
 

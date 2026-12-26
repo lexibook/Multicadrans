@@ -8,7 +8,7 @@ Douze cadrans et des outils dans un seul programme pour les montres e-paper **Wa
 
 | Version | Contenu | Téléchargement |
 |---|---|---|
-| **2.2, version de test** (décembre 2026) | guide de mise en route, langue au choix sur la montre, notice dans la montre, top horaire réglable, remise à zéro | [Multicadrans 2.2 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.2.zip) · [voir](https://github.com/lexibook/Multicadrans/tree/v2.2) |
+| **2.2, stable** (décembre 2026) | guide de mise en route, langue au choix sur la montre, notice dans la montre, top horaire réglable, remise à zéro | [Multicadrans 2.2 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.2.zip) · [voir](https://github.com/lexibook/Multicadrans/tree/v2.2) |
 | **2.1, version de test** (décembre 2026) | 12 cadrans, outils, sommeil, météo, heures du monde, objectif de pas, journal | [Multicadrans 2.1 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.1.zip) · [voir](https://github.com/lexibook/Multicadrans/tree/v2.1) |
 | **2.0, stable** (décembre 2026) | 12 cadrans, chronomètre, minuteur, réveil, tachymètre | [Multicadrans 2.0 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.0.zip) · [voir](https://github.com/lexibook/Multicadrans/tree/v2.0) |
 
@@ -41,7 +41,7 @@ Le mode d'emploi illustré est dans [Mode-emploi.pdf](Mode-emploi.pdf). Sur la m
 - Choix du cadran plus clair : le rôle des boutons clignote dans les coins, le cadran se voit en entier, seul Menu valide.
 - Écrans d'explication plus lisibles : une consigne par paragraphe, ponctuation, noms des boutons en blanc sur noir.
 
-**Version de test :** essayée sur une Watchy 1.0. La mise à jour depuis la 2.1 garde les réglages et ne relance pas le guide.
+Essayée sur une Watchy 1.0. La mise à jour depuis la 2.1 garde les réglages et ne relance pas le guide.
 
 ## Nouveautés de la version 2.1
 
@@ -129,7 +129,7 @@ MIT, sauf le cadran Line (CC BY-SA 4.0). Merci aux auteurs d'origine : voir [CRE
 
 Twelve watch faces and a set of tools in a single firmware for **Watchy** e-paper watches. Every face has a light and a dark version. Tools: stopwatch with laps, countdown timer, vibrating alarm (icon on every face, snooze) and tachymeter. Stopwatch, timer and alarm keep running during deep sleep.
 
-**Download:** [Multicadrans 2.2 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.2.zip) (test version), [Multicadrans 2.1 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.1.zip) (test version) or [Multicadrans 2.0 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.0.zip) (stable: faces, stopwatch, timer, alarm and tachymeter only). Each version is complete and independent.
+**Download:** [Multicadrans 2.2 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.2.zip) (stable), [Multicadrans 2.1 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.1.zip) (test version) or [Multicadrans 2.0 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.0.zip) (stable: faces, stopwatch, timer, alarm and tachymeter only). Each version is complete and independent.
 
 **New in 2.2:** first-start guide (language, buttons, time by Wi-Fi or by hand, hourly buzz, step goal, move reminder, face), discovery screen on a new or reset watch, language chosen on the watch (Settings → Language), hourly buzz can be turned off, factory reset (Settings → Factory reset, hold Menu 3 s), QR code to the user manual of the installed version (Settings → Manual; the manual is in French), face picker with blinking button labels and manual confirmation, easier-to-read help screens. Tried on a Watchy 1.0.
 
