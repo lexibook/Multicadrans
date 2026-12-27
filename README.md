@@ -8,6 +8,7 @@ Douze cadrans et des outils dans un seul programme pour les montres e-paper **Wa
 
 | Version | Contenu | Téléchargement |
 |---|---|---|
+| **Léger 1.0, non vérifiée** (décembre 2026) | les cadrans seuls, sans outils ni capteur de mouvement, avec un mode économie pour la batterie ([voir plus bas](#multicadrans-léger)) | programmes dans la [release Léger 1.0](https://github.com/lexibook/Multicadrans/releases/tag/leger-1.0) |
 | **2.2, stable** (décembre 2026) | guide de mise en route, langue au choix sur la montre, notice dans la montre, top horaire réglable, remise à zéro | [Multicadrans 2.2 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.2.zip) · [voir](https://github.com/lexibook/Multicadrans/tree/v2.2) |
 | **2.1, version de test** (décembre 2026) | 12 cadrans, outils, sommeil, météo, heures du monde, objectif de pas, journal | [Multicadrans 2.1 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.1.zip) · [voir](https://github.com/lexibook/Multicadrans/tree/v2.1) |
 | **2.0, stable** (décembre 2026) | 12 cadrans, chronomètre, minuteur, réveil, tachymètre | [Multicadrans 2.0 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.0.zip) · [voir](https://github.com/lexibook/Multicadrans/tree/v2.0) |
@@ -29,6 +30,21 @@ Chaque version est complète et indépendante, avec son mode d'emploi. Cette pag
 - **Première mise en route** guidée, en français ou en anglais : la langue se choisit sur la montre.
 
 Le mode d'emploi illustré est dans [Mode-emploi.pdf](Mode-emploi.pdf). Sur la montre, Réglages → Notice affiche un QR code vers celui de la version installée.
+
+## Multicadrans Léger
+
+Les mêmes cadrans, et rien d'autre : pour qui veut seulement une montre qui donne l'heure. C'est le même code, compilé avec `LEGER`.
+
+- **Ce qui part** : chronomètre, minuteur, réveil, tachymètre, sommeil, pas, météo, heures du monde, Wi-Fi, journal, vibration à chaque heure. Le capteur de mouvement est éteint ; sur les cadrans qui montraient les pas ou la météo, ces cases restent vides.
+- **Les boutons** : Menu change de cadran. Menu gardé 3 secondes ouvre les réglages (heure, économie, langue, infos, remise à zéro). Les autres boutons affichent l'heure.
+- **L'heure d'été et d'hiver** change toute seule, sans Wi-Fi (règle européenne).
+- **Le mode économie** (Réglages → Économie) : après un appui, l'heure exacte reste au moins une minute, puis la montre passe en **pause** (écran d'accueil « Appuyez sur un bouton », réveil par les boutons seulement) ou montre l'heure **arrondie à 5 ou 10 minutes**, avec le signe ≈.
+
+**Pourquoi la batterie dure plus longtemps :** la version complète réveille la montre chaque minute pour redessiner l'heure, soit 1 440 réveils par jour, chacun avec un rafraîchissement de l'écran. Avec l'économie, ce n'est plus que 288 réveils par jour (5 min), 144 (10 min), ou seulement ceux des appuis (pause). L'écran à encre garde son image sans courant. Le capteur de mouvement, allumé en permanence dans la version complète pour compter les pas, est éteint. L'autonomie réelle n'est pas encore mesurée.
+
+**Non vérifiée :** elle compile pour les quatre modèles mais n'a jamais tourné sur une vraie montre. Sauvegardez d'abord la vôtre ; pour revenir en arrière, installez le fichier de mise à jour de la 2.2. Vos retours sont les bienvenus dans les [Issues](https://github.com/lexibook/Multicadrans/issues).
+
+Pour compiler le Léger : ajouter `-DLEGER` aux options du compilateur (avec arduino-cli : `--build-property "compiler.cpp.extra_flags=-DLEGER"`).
 
 ## Nouveautés de la version 2.2
 
@@ -130,6 +146,8 @@ MIT, sauf le cadran Line (CC BY-SA 4.0). Merci aux auteurs d'origine : voir [CRE
 Twelve watch faces and a set of tools in a single firmware for **Watchy** e-paper watches. Every face has a light and a dark version. Tools: stopwatch with laps, countdown timer, vibrating alarm (icon on every face, snooze) and tachymeter. Stopwatch, timer and alarm keep running during deep sleep.
 
 **Download:** [Multicadrans 2.2 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.2.zip) (stable), [Multicadrans 2.1 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.1.zip) (test version) or [Multicadrans 2.0 (ZIP)](https://github.com/lexibook/Multicadrans/archive/refs/tags/v2.0.zip) (stable: faces, stopwatch, timer, alarm and tachymeter only). Each version is complete and independent.
+
+**Multicadrans Light (untested):** the same faces and nothing else: no tools, no step counter (motion sensor off), no Wi-Fi, no hourly buzz. Menu changes the face, Menu held 3 s opens the settings. Daylight saving time switches by itself without Wi-Fi (EU rule). Power saving: after a press the exact time stays at least one minute, then either a pause screen (the watch only wakes on a button) or the time rounded to 5 or 10 minutes (shown with ≈). The full firmware wakes the watch 1,440 times a day to redraw the time; with power saving it is 288, 144, or only around button presses. It compiles for all four models but has **never run on a real watch**; battery life is not measured yet. Programs in the [Light 1.0 release](https://github.com/lexibook/Multicadrans/releases/tag/leger-1.0); to build it, add `-DLEGER` to the compiler flags.
 
 **New in 2.2:** first-start guide (language, buttons, time by Wi-Fi or by hand, hourly buzz, step goal, move reminder, face), discovery screen on a new or reset watch, language chosen on the watch (Settings → Language), hourly buzz can be turned off, factory reset (Settings → Factory reset, hold Menu 3 s), QR code to the user manual of the installed version (Settings → Manual; the manual is in French), face picker with blinking button labels and manual confirmation, easier-to-read help screens. Tried on a Watchy 1.0.
 

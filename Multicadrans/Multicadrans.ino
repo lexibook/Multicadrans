@@ -33,6 +33,10 @@
 #include "f_qlock.h"
 #define AVEC_QLOCK
 #endif
+#if __has_include("f_perso.h")  // cadrans faits d'images personnelles : absents de la version publique
+#include "f_perso.h"
+#define AVEC_PERSO
+#endif
 
 f_orbital::Face cOrbital(settings);
 f_7seg::Face c7seg(settings);
@@ -49,12 +53,16 @@ f_mf::Train cTrain(settings);
 #ifdef AVEC_QLOCK
 f_qlock::Face cQlock(settings);
 #endif
+#ifdef AVEC_PERSO
+FACES_PERSO
+#endif
 
 struct FicheCadran {
   Watchy *c;
   bool sombreAuDepart;  // aspect d'origine du cadran
   uint8_t x, y;         // coin haut-gauche du symbole de réveil (15 x 16)
   bool mini;            // symbole réduit (9 x 9)
+  bool dessineEnviron;  // version Léger : le cadran écrit lui-même que l'heure est arrondie
 };
 
 const FicheCadran CADRANS[] = {
@@ -72,6 +80,9 @@ const FicheCadran CADRANS[] = {
   {&cTrain, false, 64, 8, false},
 #ifdef AVEC_QLOCK
   {&cQlock, false, 190, 96, true},
+#endif
+#ifdef AVEC_PERSO
+  FICHES_PERSO
 #endif
 };
 const int NB = sizeof(CADRANS) / sizeof(CADRANS[0]);

@@ -58,6 +58,7 @@ class Bahn : public Watchy {
   lasty = 200 - 16;
 
   //draw steps
+#ifndef LEGER  // version Léger : capteur de mouvement éteint
   textstring = sensor.getCounter();
   textstring += " steps";
   display.setFont(&DIN_1451_Engschrift_Regular12pt7b);
@@ -68,6 +69,7 @@ class Bahn : public Watchy {
   display.print(textstring);
   display.setTextColor((variant == 0) ? NOIR : BLANC);
   lasty += -8 - h;
+#endif
 
   // draw year
   textstring = currentTime.Year + 1970;

@@ -65,6 +65,14 @@ RTC_DATA_ATTR bool vibreHeure = true;     // top horaire : une vibration à chaq
 RTC_DATA_ATTR uint8_t guideEtape = 0;     // guide de démarrage en cours (étape), 0 = aucun
 RTC_DATA_ATTR bool guideNeuf = false;     // guide lancé par le mode découverte (et non depuis Réglages)
 bool montreNeuve = false;                 // mémoire vide : remise à zéro, ou toute première installation
+#ifdef LEGER
+// Version Léger, économie : 0 l'heure à la minute ; sinon, une minute après un appui,
+// 1 l'écran de pause, 2 et 3 l'heure arrondie à 5 ou 10 minutes.
+RTC_DATA_ATTR uint8_t eco = 0;
+RTC_DATA_ATTR bool enPause = false;    // l'écran montre la pause ou l'heure arrondie
+RTC_DATA_ATTR int64_t exacteFin = 0;   // fin de la minute d'heure exacte après un appui (s)
+RTC_DATA_ATTR int64_t arrondiVu = 0;   // heure arrondie affichée (s)
+#endif
 // Le menu. Les outils (1 à 7) peuvent être masqués depuis la page « Setup » ;
 // Cadrans et Réglages restent toujours là.
 const int NB_MENU = 9;
@@ -105,6 +113,10 @@ void sauver() {
   p.putShort("metHeure", meteoHeure);
   p.putBool("vibHeure", vibreHeure);
   p.putBool("anglais", anglais);
+#ifdef LEGER
+  p.putUChar("eco", eco);
+  p.putInt("ecartVu", ecartVu);
+#endif
   p.end();
 }
 void charger(uint32_t sombresDefaut) {
@@ -128,6 +140,10 @@ void charger(uint32_t sombresDefaut) {
   meteoHeure = constrain(p.getShort("metHeure", 7 * 60), 0, 1439);
   vibreHeure = p.getBool("vibHeure", settings.vibrateOClock);
   anglais = p.getBool("anglais", anglais);
+#ifdef LEGER
+  eco = p.getUChar("eco", 0) & 3;
+  ecartVu = p.getInt("ecartVu", ECART_INCONNU);
+#endif
   // « pret » = guide fait. Une montre déjà réglée avec une version d'avant n'a pas
   // la clé mais a des réglages : elle ne repasse pas par le mode découverte.
   montreNeuve = !p.isKey("pret") && !p.isKey("cadran");

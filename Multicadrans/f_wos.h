@@ -31,11 +31,13 @@ class Face : public Watchy {
     printCentered(35, 103, String(monthShortStr(currentTime.Month)));
     printCentered(94, 103, deuxChiffres(currentTime.Day));
     printCentered(157, 103, String(tmYearToCalendar(currentTime.Year)));
-    // pas
+    // pas (version Léger : capteur de mouvement éteint, case vide)
+#ifndef LEGER
     uint32_t steps = sensor.getCounter();
     String s = String(steps);
     while (s.length() < 5) s = "0" + s;
     printCentered(62, 169, s);
+#endif
     // batterie
     String b = String(wosBatterie(getBatteryVoltage()));
     while (b.length() < 3) b = "0" + b;
@@ -72,7 +74,11 @@ class Face : public Watchy {
     display.setCursor(128, 20);
     display.println("01b");
 
+#ifdef LEGER  // capteur de mouvement éteint
+    uint32_t steps = 0;
+#else
     uint32_t steps = sensor.getCounter();
+#endif
     uint8_t bat = wosBatterie(getBatteryVoltage());
     if (bat > 99) bat = 99;
     printBCD("h", 30, currentTime.Hour);

@@ -2,6 +2,19 @@
 
 Les programmes prêts à installer sont dans les [Releases](https://github.com/lexibook/Multicadrans/releases).
 
+## Léger 1.0 (non vérifiée, 26 décembre 2026)
+
+Une version allégée, compilée du même code avec `LEGER` : les cadrans seuls, avec un mode économie.
+
+- Plus d'outils, de sommeil, de pas, de météo, de Wi-Fi, de journal ni de vibration à chaque heure. Capteur de mouvement éteint.
+- Menu : changer de cadran. Menu gardé 3 secondes : réglages (heure, économie, langue, infos, remise à zéro). Les autres boutons : l'heure.
+- Mode économie : après un appui, l'heure exacte au moins une minute, puis la pause (réveil par les boutons seulement) ou l'heure arrondie à 5 ou 10 minutes, avec le signe ≈. 288 ou 144 réveils par jour au lieu de 1 440, ou seulement ceux des appuis.
+- Heure d'été et d'hiver sans Wi-Fi (règle européenne).
+- Guide de mise en route raccourci : langue, heure, économie, cadran.
+- Non vérifiée : compilée pour les quatre modèles, jamais essayée sur une vraie montre. Autonomie pas encore mesurée.
+
+*English: Multicadrans Light, the faces only, with a power saving mode (pause screen, or time rounded to 5 or 10 minutes) and automatic EU daylight saving time without Wi-Fi. Untested on a real watch.*
+
 ## 2.2 (23 décembre 2026, stable depuis le 26 décembre)
 
 **Nouveautés**

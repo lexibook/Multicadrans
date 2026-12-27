@@ -18,8 +18,10 @@ class Face : public Watchy {
     display.setTextColor(NOIR);
     drawTime();
     drawDate();
+#ifndef LEGER  // version Léger : capteur de mouvement éteint, pas de Wi-Fi
     drawSteps();
     drawWeather();
+#endif
     drawBattery();
     display.drawBitmap(116, 75, WIFI_CONFIGURED ? wifi : wifioff, 26, 18, NOIR);
     if (BLE_CONFIGURED) display.drawBitmap(100, 73, bluetooth, 13, 21, NOIR);

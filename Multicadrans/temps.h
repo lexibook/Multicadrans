@@ -42,3 +42,24 @@ int ecartMaison(const tmElements_t &t) {
 }
 // Écart entre l'heure affichée et l'heure UTC, en secondes
 int ecartUTC(const tmElements_t &t) { return voyage ? voyageEcart : ecartMaison(t); }
+
+// Version Léger, mode économie : vrai quand le cadran montre l'heure arrondie (5 ou 10 min)
+RTC_DATA_ATTR bool approx = false;
+// Version Léger, sans Wi-Fi : la montre passe elle-même à l'heure d'été ou d'hiver.
+// Décidé d'après l'heure UTC (en Europe, changement à 1 h UTC), pour ne pas hésiter
+// pendant l'heure qui se répète en octobre.
+const int32_t ECART_INCONNU = INT32_MIN;
+RTC_DATA_ATTR int32_t ecartVu = ECART_INCONNU;  // écart de l'heure de la montre avec l'UTC
+bool eteEurope(time_t utc) {
+  tmElements_t t;
+  breakTime(utc, t);
+  tmElements_t d = {};
+  d.Year = t.Year;
+  d.Hour = 1;
+  d.Month = 3;
+  d.Day = dernierDimanche(tmYearToCalendar(t.Year), 3);
+  time_t debut = makeTime(d);
+  d.Month = 10;
+  d.Day = dernierDimanche(tmYearToCalendar(t.Year), 10);
+  return utc >= debut && utc < makeTime(d);
+}

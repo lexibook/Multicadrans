@@ -139,9 +139,11 @@ class Train : public Watchy {
       int mn;
 
       //resets step counter at midnight everyday
+#ifndef LEGER  // version Léger : capteur de mouvement éteint
       if(currentTime.Hour == 00 && currentTime.Minute == 00) {
         sensor.resetStepCounter();
       }
+#endif
       
       // ** DRAW **
 
@@ -199,12 +201,14 @@ class Train : public Watchy {
       display.setFont(&Teko_Regular12pt7b);
 
       //draw steps
+#ifndef LEGER  // version Léger : capteur de mouvement éteint
       textstring = sensor.getCounter();
       textstring += " steps";
       display.getTextBounds(textstring, 0, 0, &x1, &y1, &w, &h);
       display.setCursor(155-w/2, 145);
       display.setTextColor(light ? NOIR: BLANC);
       display.print(textstring);
+#endif
 
       // draw day of week
       textstring = dayStr(currentTime.Wday);

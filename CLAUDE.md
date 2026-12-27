@@ -78,6 +78,15 @@ The watch opens the Wi-Fi network "Watchy AP" and serves the page at 192.168.4.1
 - Nothing is erased unless space runs out **and** the user confirmed having saved that month.
 - Times are measured. The battery share uses typical currents (`MODES`, `VEILLE` in `page.h`), not measurements. Never present it as measured.
 
+### Light version (`LEGER`)
+
+Building with `-DLEGER` gives *Multicadrans Léger*: the same faces, without the tools, the motion sensor, Wi-Fi, the log or the hourly buzz. `leger()` in `montre.h` replaces the normal wake-up; the faces skip their step and weather boxes with `#ifndef LEGER` (the step counter is never started, so `sensor` must not be called).
+
+- Buttons: Menu changes the face, Menu held 3 s opens `reglagesLeger()`; any other button shows the time.
+- Power saving (`eco`, NVS key `eco`): 0 = time every minute (clock alarm, as usual). 1, 2, 3: the clock alarm is turned off (`couperAlarmeMinute()`); after a press the exact time stays until `exacteFin`, then the pause screen (buttons only) or the time rounded to the nearest 5 or 10 minutes (`approx`, drawn with "≈" in the alarm icon spot). The internal timer wakes the watch when the rounded value changes. The ESP32 timer is not precise (a few %): an early wake that changes nothing does not redraw.
+- Daylight saving time without Wi-Fi: `suivreHeureEte()` compares `ecartVu` (NVS) with the EU rule computed from UTC (`eteEurope()`), and moves the clock by one hour. Setting the time by hand resets `ecartVu`.
+- Private faces: `f_perso.h` (with `FACES_PERSO` and `FICHES_PERSO`) is included when it exists. It is for pictures that cannot be published; `publier.py` leaves out every file named `perso`.
+
 ## Common changes
 
 - **Add a face:** a class inheriting `Watchy` in `f_xxx.h`, in its own namespace, drawn with `NOIR` and `BLANC`. Declare it and add a line to `CADRANS` with a free spot for the alarm icon (15 x 16 pixels). Check its licence and add it to `CREDITS.md`.
@@ -98,7 +107,11 @@ Before a release:
 4. Update `version.h` (then run `faire_qr.py`), `CHANGELOG.md`, `README.md`, `Mode-emploi.pdf`, `CREDITS.md` and this file.
 5. Create a GitHub Release with the tag `vX.Y`, the changelog entry, and for each model the full image (`…-complet.bin`, flashed at `0x0`, erases settings) and the application (`…-mise-a-jour.bin`, flashed at `0x10000`, keeps settings and log). Mark it as a pre-release until it has been worn for a few days.
 
-## Still to be confirmed in 2.2
+## Still to be confirmed
+
+Light 1.0: everything, on a real watch (it has only been compiled), and its battery life with each power saving setting.
+
+2.2:
 
 A whole night worn, battery life with and without the log or the hourly buzz, the discovery screen and the guide on Watchy 1.5, 2.0 and 3 (on the Watchy 3 the minute alarm is not turned off in the discovery screen), and anything else on those models.
 
